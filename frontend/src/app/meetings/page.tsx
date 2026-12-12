@@ -6,6 +6,7 @@ import { CalendarPlus, RefreshCw } from "lucide-react";
 import { clsx } from "clsx";
 import { ApiClientError, cancelScheduledMeeting, listMeetings } from "@/lib/api";
 import { formatLocalDateTime, formatMeetingCode } from "@/lib/formatters";
+import { getHostSecret } from "@/lib/storage";
 import type { MeetingSummary } from "@/types/meeting";
 import { AppShell } from "@/components/layout/AppShell";
 import { MeetingDetail } from "@/components/dashboard/MeetingDetail";
@@ -49,7 +50,7 @@ export default function MeetingsPage() {
     [...upcoming, ...recent].find((m) => m.id === selectedId) ?? activeList[0] ?? null;
 
   const handleCancel = async (meetingCode: string) => {
-    await cancelScheduledMeeting(meetingCode);
+    await cancelScheduledMeeting(meetingCode, getHostSecret(meetingCode));
     setTab("recent");
     await fetchAll();
   };

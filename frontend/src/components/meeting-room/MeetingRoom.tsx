@@ -8,7 +8,7 @@ import {
   muteParticipant,
   removeParticipant,
 } from "@/lib/api";
-import { clearJoinSession, getJoinSession } from "@/lib/storage";
+import { clearJoinSession, getJoinSession, initTabSessionGuard } from "@/lib/storage";
 import { useLiveKitRoom } from "@/hooks/useLiveKitRoom";
 import { useMeetingSocket } from "@/hooks/useMeetingSocket";
 import type {
@@ -50,6 +50,13 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
   }, []);
 
   useEffect(() => {
+    const stopGuard = initTabSessionGuard(() => {
+      // Cloned tab detected: clear inherited session so user enters Pre-Join with a fresh identity
+      setSession(null);
+      setMeeting(null);
+      setParticipants([]);
+    });
+
     const stored = getJoinSession(meetingCode);
     if (stored) {
       setSession(stored);
@@ -60,6 +67,7 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
     }
     setHydrated(true);
     return () => {
+      stopGuard();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [meetingCode]);
@@ -107,6 +115,12 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
         return;
       }
       setIsMuted(true);
+      if (session) {
+        const selfParticipantId = session.participant.id;
+        setParticipants((prev) =>
+          prev.map((p) => (p.id === selfParticipantId ? { ...p, is_muted: true } : p))
+        );
+      }
       await livekit.setMicEnabled(false);
       showToast(
         isMuteAll
@@ -114,7 +128,7 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
           : `You were muted by ${byHostName}`
       );
     },
-    [livekit, session?.participant.is_host, showToast]
+    [livekit, session, showToast]
   );
 
   const handleTerminalState = useCallback(
@@ -266,6 +280,24 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
         audioTracksByIdentity={livekit.audioTracksByIdentity}
         onStartAudio={livekit.startAudio}
       />
+
+      {/* Screen-Sharing Status Banner */}
+      {livekit.isScreenSharing && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-center gap-3 bg-[#1E3A2F] px-4 py-1.5 text-[12px] font-medium text-white border-b border-[#23B559]/40"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#23B559]" />
+          <span>You are sharing your screen</span>
+          <button
+            type="button"
+            onClick={livekit.toggleScreenShare}
+            className="rounded-[6px] bg-[#E02828] px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#C81E1E] cursor-pointer"
+          >
+            Stop Share
+          </button>
+        </div>
+      )}
 
       {/* Toast Banner */}
       {toast && (

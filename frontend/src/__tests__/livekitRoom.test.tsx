@@ -408,3 +408,41 @@ describe("RemoteAudioRenderer Enable Audio recovery edge cases", () => {
     expect(screen.queryByRole("button", { name: /Enable Audio/i })).toBeNull();
   });
 });
+
+describe("Device switch error handling", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("returns false and surfaces mediaError when switching audio/video device fails", async () => {
+    let hookResult!: ReturnType<typeof useLiveKitRoom>;
+    function TestHarness() {
+      hookResult = useLiveKitRoom({
+        livekit: { enabled: true, url: "wss://lk.test", token: "tok" },
+        initialMuted: false,
+        initialVideoOn: true,
+      });
+      return null;
+    }
+
+    render(<TestHarness />);
+    const room = mockRoomInstances[mockRoomInstances.length - 1];
+    room.switchActiveDevice.mockRejectedValue(new Error("Device not found"));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    let audioOk = true;
+    let videoOk = true;
+    await act(async () => {
+      audioOk = await hookResult.switchAudioDevice("bad-mic");
+      videoOk = await hookResult.switchVideoDevice("bad-cam");
+    });
+
+    expect(audioOk).toBe(false);
+    expect(videoOk).toBe(false);
+    expect(hookResult.mediaError).toContain("Unable to switch");
+  });
+});

@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiClientError, joinMeeting } from "@/lib/api";
-import { clearJoinSession, getOrCreateClientSessionId, saveJoinSession } from "@/lib/storage";
+import {
+  clearJoinSession,
+  getHostSecret,
+  getOrCreateClientSessionId,
+  saveJoinSession,
+} from "@/lib/storage";
 import type {
   ClientWsEvent,
   JoinMeetingResponse,
@@ -58,6 +63,8 @@ export function useMeetingSocket({
   const attemptRef = useRef(0);
   const unmountedRef = useRef(false);
   const currentTokenRef = useRef<string | null>(null);
+  const sessionIsHostRef = useRef<boolean>(Boolean(session?.participant.is_host));
+  sessionIsHostRef.current = Boolean(session?.participant.is_host);
 
   // Keep latest callbacks in refs so socket listeners never use stale closures
   const callbacksRef = useRef({
@@ -247,7 +254,10 @@ export function useMeetingSocket({
           return;
         }
 
-        const delayMs = computeReconnectDelayMs(attemptRef.current);
+        const isImmediateReloadRecovery = closeEvt.code === 4001 && attemptRef.current === 0;
+        const delayMs = isImmediateReloadRecovery
+          ? 0
+          : computeReconnectDelayMs(attemptRef.current);
         attemptRef.current += 1;
         setStatus("reconnecting");
 
@@ -255,12 +265,19 @@ export function useMeetingSocket({
           if (unmountedRef.current || intentionalLeaveRef.current || terminalRef.current) return;
           try {
             const prefs = callbacksRef.current.getLatestMediaPrefs();
-            const refreshed = await joinMeeting(meetingCode, {
-              display_name: displayName,
-              client_session_id: getOrCreateClientSessionId(),
-              initial_muted: prefs.isMuted,
-              initial_video_on: prefs.isVideoOn,
-            });
+            const explicitHostSecret = sessionIsHostRef.current
+              ? getHostSecret(meetingCode)
+              : null;
+            const refreshed = await joinMeeting(
+              meetingCode,
+              {
+                display_name: displayName,
+                client_session_id: getOrCreateClientSessionId(),
+                initial_muted: prefs.isMuted,
+                initial_video_on: prefs.isVideoOn,
+              },
+              explicitHostSecret
+            );
             saveJoinSession(meetingCode, refreshed);
             callbacksRef.current.onSessionRefreshed(refreshed);
             connectWithToken(refreshed.participant_token, refreshed.participant.display_name);

@@ -3,10 +3,12 @@
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Mic, MicOff, RefreshCw, Video, VideoOff } from "lucide-react";
+import { AlertCircle, Mic, MicOff, RefreshCw, ShieldCheck, Video, VideoOff } from "lucide-react";
 import { ApiClientError, joinMeeting, lookupMeeting } from "@/lib/api";
 import { formatLocalDateTime, formatMeetingCode, getInitials } from "@/lib/formatters";
 import {
+  ensureUniqueTabSession,
+  getHostSecret,
   getOrCreateClientSessionId,
   getStoredDisplayName,
   hasHostSecret,
@@ -21,13 +23,18 @@ import { StatusBadge } from "@/components/ui/Badge";
 
 export default function PreJoinPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ identifier: string }>;
+  searchParams?: Promise<{ intent?: string }>;
 }) {
   const { identifier } = use(params);
+  const resolvedSearch = searchParams ? use(searchParams) : {};
   const decodedIdentifier = decodeURIComponent(identifier);
   const router = useRouter();
 
+  const [hostMode, setHostMode] = useState(resolvedSearch?.intent === "host");
+  const [sessionReady, setSessionReady] = useState(false);
   const [lookup, setLookup] = useState<MeetingLookupResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [lookupError, setLookupError] = useState<{ code: string; message: string } | null>(null);
@@ -52,30 +59,57 @@ export default function PreJoinPage({
     }
   }, []);
 
-  const fetchLookup = useCallback(async () => {
-    setLoading(true);
-    setLookupError(null);
-    try {
-      const data = await lookupMeeting(decodedIdentifier);
-      setLookup(data);
-    } catch (err) {
-      if (err instanceof ApiClientError) {
-        setLookupError({ code: err.code, message: err.message });
-      } else {
-        setLookupError({
-          code: "NETWORK_ERROR",
-          message: "Unable to connect to the meeting server.",
-        });
+  const fetchLookup = useCallback(
+    async (withHostIntent: boolean) => {
+      setLoading(true);
+      setLookupError(null);
+      try {
+        // Step 1: Always perform public lookup first
+        const initial = await lookupMeeting(decodedIdentifier);
+        // Step 2: Only if explicit host intent is active AND localStorage has secret for meeting_code
+        if (withHostIntent && initial.status === "scheduled" && !initial.can_join) {
+          const secret = getHostSecret(initial.meeting_code);
+          if (secret) {
+            const hostLookup = await lookupMeeting(decodedIdentifier, secret);
+            setLookup(hostLookup);
+            return;
+          }
+        }
+        setLookup(initial);
+      } catch (err) {
+        if (err instanceof ApiClientError) {
+          setLookupError({ code: err.code, message: err.message });
+        } else {
+          setLookupError({
+            code: "NETWORK_ERROR",
+            message: "Unable to connect to the meeting server.",
+          });
+        }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [decodedIdentifier]);
+    },
+    [decodedIdentifier]
+  );
 
   useEffect(() => {
+    let active = true;
+    setSessionReady(false);
     setDisplayName(getStoredDisplayName());
-    fetchLookup();
-  }, [fetchLookup]);
+    const guard = ensureUniqueTabSession();
+    guard.ready
+      .then(() => {
+        if (active) setSessionReady(true);
+      })
+      .catch(() => {
+        if (active) setSessionReady(true);
+      });
+    fetchLookup(hostMode);
+    return () => {
+      active = false;
+      guard.cleanup();
+    };
+  }, [fetchLookup, hostMode]);
 
   useEffect(() => {
     if (!lookup || !lookup.can_join) {
@@ -130,7 +164,7 @@ export default function PreJoinPage({
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lookup) return;
+    if (!lookup || !sessionReady) return;
     const trimmed = displayName.trim();
     if (!trimmed) {
       setJoinError("Please enter your display name before joining.");
@@ -140,14 +174,19 @@ export default function PreJoinPage({
     setJoining(true);
     setJoinError(null);
     try {
-      setStoredDisplayName(trimmed);
+      setStoredDisplayName(trimmed, "tab");
       const clientSessionId = getOrCreateClientSessionId();
-      const res = await joinMeeting(lookup.meeting_code, {
-        display_name: trimmed,
-        client_session_id: clientSessionId,
-        initial_muted: muted,
-        initial_video_on: videoOn && !mediaError,
-      });
+      const explicitHostSecret = hostMode ? getHostSecret(lookup.meeting_code) : null;
+      const res = await joinMeeting(
+        lookup.meeting_code,
+        {
+          display_name: trimmed,
+          client_session_id: clientSessionId,
+          initial_muted: muted,
+          initial_video_on: videoOn && !mediaError,
+        },
+        explicitHostSecret
+      );
       saveJoinSession(lookup.meeting_code, res);
       stopMediaTracks();
       router.push(`/room/${lookup.meeting_code}`);
@@ -200,6 +239,8 @@ export default function PreJoinPage({
     );
   }
 
+  const canResumeAsHost = !hostMode && hasHostSecret(lookup.meeting_code);
+
   if (!lookup.can_join) {
     return (
       <AppShell>
@@ -215,8 +256,18 @@ export default function PreJoinPage({
                 Scheduled: {formatLocalDateTime(lookup.scheduled_start_at)}
               </p>
             )}
-            <div className="mt-6 flex justify-center gap-3">
-              <Button variant="outline" onClick={fetchLookup}>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              {canResumeAsHost && (
+                <Button
+                  onClick={() => {
+                    setHostMode(true);
+                  }}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  Resume as Host
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => fetchLookup(hostMode)}>
                 <RefreshCw className="h-4 w-4" />
                 Check Again
               </Button>
@@ -230,7 +281,7 @@ export default function PreJoinPage({
     );
   }
 
-  const isHost = hasHostSecret(lookup.meeting_code);
+  const joiningAsHost = hostMode && hasHostSecret(lookup.meeting_code);
 
   return (
     <AppShell>
@@ -247,9 +298,19 @@ export default function PreJoinPage({
                 {formatMeetingCode(lookup.meeting_code)}
               </span>{" "}
               • Host: {lookup.host_display_name}
-              {isHost ? " (You hold host authority)" : ""}
+              {joiningAsHost ? " • Joining as Host" : " • Joining as Guest"}
             </p>
           </div>
+          {canResumeAsHost && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setHostMode(true)}
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-[#0E72ED]" />
+              Resume as Host
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
@@ -360,14 +421,16 @@ export default function PreJoinPage({
             <div className="mt-6 space-y-2.5">
               <Button
                 type="submit"
-                disabled={!displayName.trim() || joining}
+                disabled={!sessionReady || !displayName.trim() || joining}
                 className="w-full text-[16px]"
               >
-                {joining
-                  ? "Joining..."
-                  : isHost && lookup.status === "scheduled"
-                    ? "Start Meeting"
-                    : "Join"}
+                {!sessionReady
+                  ? "Preparing session..."
+                  : joining
+                    ? "Joining..."
+                    : joiningAsHost && lookup.status === "scheduled"
+                      ? "Start Meeting"
+                      : "Join"}
               </Button>
               <Link
                 href="/"

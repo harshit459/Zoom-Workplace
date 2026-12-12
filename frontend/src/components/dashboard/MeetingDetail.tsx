@@ -75,7 +75,11 @@ export function MeetingDetail({ meeting, onCancelMeeting }: MeetingDetailProps) 
         <div className="flex items-center gap-2">
           {canJoin && (
             <Link
-              href={`/join/${meeting.meeting_code}`}
+              href={
+                canStart
+                  ? `/join/${meeting.meeting_code}?intent=host`
+                  : `/join/${meeting.meeting_code}`
+              }
               className={buttonClassNames({ variant: "primary" })}
             >
               {canStart ? "Start" : "Join"}

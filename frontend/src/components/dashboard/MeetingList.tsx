@@ -133,7 +133,11 @@ export function MeetingList({
         <div className="flex shrink-0 items-center gap-2">
           {canJoin && (
             <Link
-              href={`/join/${meeting.meeting_code}`}
+              href={
+                canStart
+                  ? `/join/${meeting.meeting_code}?intent=host`
+                  : `/join/${meeting.meeting_code}`
+              }
               className={buttonClassNames({ size: "sm", variant: "primary" })}
             >
               {canStart ? "Start" : "Join"}

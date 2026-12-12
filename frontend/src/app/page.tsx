@@ -10,7 +10,7 @@ import {
   listMeetings,
 } from "@/lib/api";
 import { formatMeetingCode } from "@/lib/formatters";
-import { getStoredDisplayName, setHostSecret } from "@/lib/storage";
+import { getHostSecret, getStoredDisplayName, setHostSecret } from "@/lib/storage";
 import type { MeetingSummary } from "@/types/meeting";
 import { AppShell } from "@/components/layout/AppShell";
 import { ActionGrid } from "@/components/dashboard/ActionGrid";
@@ -65,7 +65,10 @@ export default function HomePage() {
     setInstantError(null);
     try {
       const hostName = getStoredDisplayName();
-      const res = await createInstantMeeting({ host_display_name: hostName });
+      const res = await createInstantMeeting({
+        host_display_name: hostName,
+        title: "Instant Meeting",
+      });
       setHostSecret(res.meeting.meeting_code, res.host_secret);
       setInstantMeeting(res.meeting);
       fetchMeetings();
@@ -81,7 +84,7 @@ export default function HomePage() {
   };
 
   const handleCancelMeeting = async (meetingCode: string) => {
-    await cancelScheduledMeeting(meetingCode);
+    await cancelScheduledMeeting(meetingCode, getHostSecret(meetingCode));
     await fetchMeetings();
   };
 
@@ -201,7 +204,7 @@ export default function HomePage() {
                 onClick={() => {
                   const code = instantMeeting.meeting_code;
                   setInstantMeeting(null);
-                  router.push(`/join/${code}`);
+                  router.push(`/join/${code}?intent=host`);
                 }}
               >
                 Continue to Pre-Join

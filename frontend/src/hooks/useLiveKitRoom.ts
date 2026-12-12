@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ConnectionState,
   Participant,
@@ -287,22 +287,38 @@ export function useLiveKitRoom({
   );
 
   const switchAudioDevice = useCallback(
-    async (deviceId: string) => {
+    async (deviceId: string): Promise<boolean> => {
       setSelectedAudioDeviceId(deviceId);
       const room = roomRef.current;
-      if (room && connectionState === ConnectionState.Connected) {
+      if (!room || connectionState !== ConnectionState.Connected) return false;
+      try {
         await room.switchActiveDevice("audioinput", deviceId);
+        setMediaError(null);
+        return true;
+      } catch {
+        const msg = "Unable to switch microphone device.";
+        setMediaError(msg);
+        onMediaErrorRef.current?.(msg);
+        return false;
       }
     },
     [connectionState]
   );
 
   const switchVideoDevice = useCallback(
-    async (deviceId: string) => {
+    async (deviceId: string): Promise<boolean> => {
       setSelectedVideoDeviceId(deviceId);
       const room = roomRef.current;
-      if (room && connectionState === ConnectionState.Connected) {
+      if (!room || connectionState !== ConnectionState.Connected) return false;
+      try {
         await room.switchActiveDevice("videoinput", deviceId);
+        setMediaError(null);
+        return true;
+      } catch {
+        const msg = "Unable to switch camera device.";
+        setMediaError(msg);
+        onMediaErrorRef.current?.(msg);
+        return false;
       }
     },
     [connectionState]
@@ -340,25 +356,48 @@ export function useLiveKitRoom({
     }
   }, []);
 
-  return {
-    connectionState,
-    isMediaReady,
-    mediaError,
-    activeSpeakerIds,
-    videoTracksByIdentity,
-    audioTracksByIdentity,
-    screenShare,
-    isScreenSharing,
-    audioDevices,
-    videoDevices,
-    selectedAudioDeviceId,
-    selectedVideoDeviceId,
-    setMicEnabled,
-    setCameraEnabled,
-    switchAudioDevice,
-    switchVideoDevice,
-    toggleScreenShare,
-    startAudio,
-    disconnectRoom,
-  };
+  return useMemo(
+    () => ({
+      connectionState,
+      isMediaReady,
+      mediaError,
+      activeSpeakerIds,
+      videoTracksByIdentity,
+      audioTracksByIdentity,
+      screenShare,
+      isScreenSharing,
+      audioDevices,
+      videoDevices,
+      selectedAudioDeviceId,
+      selectedVideoDeviceId,
+      setMicEnabled,
+      setCameraEnabled,
+      switchAudioDevice,
+      switchVideoDevice,
+      toggleScreenShare,
+      startAudio,
+      disconnectRoom,
+    }),
+    [
+      connectionState,
+      isMediaReady,
+      mediaError,
+      activeSpeakerIds,
+      videoTracksByIdentity,
+      audioTracksByIdentity,
+      screenShare,
+      isScreenSharing,
+      audioDevices,
+      videoDevices,
+      selectedAudioDeviceId,
+      selectedVideoDeviceId,
+      setMicEnabled,
+      setCameraEnabled,
+      switchAudioDevice,
+      switchVideoDevice,
+      toggleScreenShare,
+      startAudio,
+      disconnectRoom,
+    ]
+  );
 }

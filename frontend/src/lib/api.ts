@@ -15,7 +15,11 @@ import type {
   RemoveParticipantResponse,
   ScheduleMeetingRequest,
 } from "@/types/meeting";
-import { getHostSecret, getOrCreateWorkspaceKey, normalizeCode } from "@/lib/storage";
+import {
+  getOrCreateWorkspaceKey,
+  normalizeCode,
+  WorkspaceStorageError,
+} from "@/lib/storage";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
@@ -66,12 +70,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+function requireWorkspaceKey(): string {
+  try {
+    return getOrCreateWorkspaceKey();
+  } catch (err) {
+    const message =
+      err instanceof WorkspaceStorageError
+        ? err.message
+        : "Workspace storage is unavailable in this browser.";
+    throw new ApiClientError(0, "WORKSPACE_UNAVAILABLE", message);
+  }
+}
+
 export async function createInstantMeeting(
   payload: CreateInstantMeetingRequest
 ): Promise<CreateMeetingResponse> {
   return request<CreateMeetingResponse>("/api/v1/meetings", {
     method: "POST",
-    headers: { "X-Workspace-Key": getOrCreateWorkspaceKey() },
+    headers: { "X-Workspace-Key": requireWorkspaceKey() },
     body: JSON.stringify(payload),
   });
 }
@@ -81,7 +97,7 @@ export async function scheduleMeeting(
 ): Promise<CreateMeetingResponse> {
   return request<CreateMeetingResponse>("/api/v1/meetings/schedule", {
     method: "POST",
-    headers: { "X-Workspace-Key": getOrCreateWorkspaceKey() },
+    headers: { "X-Workspace-Key": requireWorkspaceKey() },
     body: JSON.stringify(payload),
   });
 }
@@ -91,7 +107,7 @@ export async function listMeetings(
   limit = 20
 ): Promise<MeetingListResponse> {
   return request<MeetingListResponse>(`/api/v1/meetings?filter=${filter}&limit=${limit}`, {
-    headers: { "X-Workspace-Key": getOrCreateWorkspaceKey() },
+    headers: { "X-Workspace-Key": requireWorkspaceKey() },
   });
 }
 
@@ -99,27 +115,14 @@ export async function lookupMeeting(
   identifier: string,
   hostSecret?: string | null
 ): Promise<MeetingLookupResponse> {
-  const initialHeaders: Record<string, string> = {};
+  const headers: Record<string, string> = {};
   if (hostSecret) {
-    initialHeaders["X-Host-Secret"] = hostSecret;
+    headers["X-Host-Secret"] = hostSecret;
   }
-  const initial = await request<MeetingLookupResponse>(
+  return request<MeetingLookupResponse>(
     `/api/v1/meetings/lookup?identifier=${encodeURIComponent(identifier)}`,
-    { headers: initialHeaders }
+    { headers }
   );
-
-  // If identifier was an invite_token (or secret wasn't passed), check localStorage by meeting_code
-  if (!hostSecret && initial.status === "scheduled" && !initial.can_join) {
-    const storedSecret = getHostSecret(initial.meeting_code);
-    if (storedSecret) {
-      return request<MeetingLookupResponse>(
-        `/api/v1/meetings/lookup?identifier=${encodeURIComponent(identifier)}`,
-        { headers: { "X-Host-Secret": storedSecret } }
-      );
-    }
-  }
-
-  return initial;
 }
 
 export async function joinMeeting(
@@ -129,9 +132,8 @@ export async function joinMeeting(
 ): Promise<JoinMeetingResponse> {
   const code = normalizeCode(meetingCode);
   const headers: Record<string, string> = {};
-  const secret = hostSecret ?? getHostSecret(code);
-  if (secret) {
-    headers["X-Host-Secret"] = secret;
+  if (hostSecret) {
+    headers["X-Host-Secret"] = hostSecret;
   }
   return request<JoinMeetingResponse>(`/api/v1/meetings/${encodeURIComponent(code)}/join`, {
     method: "POST",
@@ -140,12 +142,14 @@ export async function joinMeeting(
   });
 }
 
-export async function cancelScheduledMeeting(meetingCode: string): Promise<CancelMeetingResponse> {
+export async function cancelScheduledMeeting(
+  meetingCode: string,
+  hostSecret: string | null
+): Promise<CancelMeetingResponse> {
   const code = normalizeCode(meetingCode);
-  const secret = getHostSecret(code);
   const headers: Record<string, string> = {};
-  if (secret) {
-    headers["X-Host-Secret"] = secret;
+  if (hostSecret) {
+    headers["X-Host-Secret"] = hostSecret;
   }
   return request<CancelMeetingResponse>(`/api/v1/meetings/${encodeURIComponent(code)}`, {
     method: "DELETE",

@@ -23,6 +23,7 @@ export function ParticipantTile({
 }: ParticipantTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const showVideo = Boolean(videoTrack && participant.is_video_on);
+  const videoKey = `${participant.id}-${videoTrack?.sid ?? "off"}`;
 
   useEffect(() => {
     const el = videoRef.current;
@@ -30,6 +31,7 @@ export function ParticipantTile({
     videoTrack.attach(el);
     return () => {
       videoTrack.detach(el);
+      el.srcObject = null;
     };
   }, [videoTrack, showVideo]);
 
@@ -43,6 +45,7 @@ export function ParticipantTile({
     >
       {showVideo ? (
         <video
+          key={videoKey}
           ref={videoRef}
           autoPlay
           playsInline

@@ -21,6 +21,9 @@ def test_settings(tmp_path: Path) -> Settings:
         allowed_origins="http://localhost:3000",
         app_base_url="http://localhost:3000",
         host_auth_pepper="test-pepper",
+        livekit_url="",
+        livekit_api_key="",
+        livekit_api_secret="",
     )
 
 
