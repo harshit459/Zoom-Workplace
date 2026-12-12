@@ -8,7 +8,12 @@ const DISPLAY_NAME_KEY = "zoom_clone_display_name";
 const TAB_DISPLAY_NAME_KEY = "zoom_clone_tab_display_name";
 const CLIENT_SESSION_KEY = "zoom_clone_client_session_id";
 const JOIN_SESSION_PREFIX = "zoom_clone_join_session_";
+const REJOIN_PREFIX = "zoom_clone_rejoin_";
 const TAB_CHANNEL_NAME = "velomeet_tab_session";
+const DEFAULT_TAB_GUARD_TIMEOUT_MS = 250;
+
+/** In-memory fallback used only when sessionStorage is blocked, so the ID stays stable per tab. */
+let memoryClientSessionId: string | null = null;
 
 export class WorkspaceStorageError extends Error {
   constructor(message: string) {
@@ -124,23 +129,86 @@ export function getOrCreateClientSessionId(): string {
     return generated;
   } catch (err) {
     if (err instanceof WorkspaceStorageError) throw err;
-    return generateCryptoId();
+    if (!memoryClientSessionId) {
+      memoryClientSessionId = generateCryptoId();
+    }
+    return memoryClientSessionId;
   }
 }
 
-export function clearAllJoinSessions(): void {
+function removeSessionKeysWithPrefix(prefix: string): void {
   if (typeof window === "undefined") return;
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < window.sessionStorage.length; i++) {
       const k = window.sessionStorage.key(i);
-      if (k && k.startsWith(JOIN_SESSION_PREFIX)) {
+      if (k && k.startsWith(prefix)) {
         keysToRemove.push(k);
       }
     }
     keysToRemove.forEach((k) => window.sessionStorage.removeItem(k));
   } catch {
     // Ignore
+  }
+}
+
+export function clearAllJoinSessions(): void {
+  removeSessionKeysWithPrefix(JOIN_SESSION_PREFIX);
+}
+
+/** Drop every rejoin credential held by this tab (they belong to the previous client_session_id). */
+export function clearAllRejoinTokens(): void {
+  removeSessionKeysWithPrefix(REJOIN_PREFIX);
+}
+
+/**
+ * Replace this tab's client_session_id with a fresh cryptographic ID and drop any join sessions
+ * and rejoin credentials tied to the old ID (e.g. ones cloned from another tab).
+ */
+export function rotateClientSessionId(): string {
+  const freshId = generateCryptoId();
+  memoryClientSessionId = freshId;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(CLIENT_SESSION_KEY, freshId);
+    } catch {
+      // sessionStorage blocked: in-memory fallback above keeps the ID stable for this tab
+    }
+  }
+  clearAllJoinSessions();
+  clearAllRejoinTokens();
+  return freshId;
+}
+
+interface StoredRejoinCredential {
+  clientSessionId: string;
+  token: string;
+}
+
+/** Persist the server-issued rejoin credential for (meeting, client_session_id) in this tab. */
+export function saveRejoinToken(meetingCode: string, clientSessionId: string, token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const value: StoredRejoinCredential = { clientSessionId, token };
+    window.sessionStorage.setItem(`${REJOIN_PREFIX}${normalizeCode(meetingCode)}`, JSON.stringify(value));
+  } catch {
+    // Ignore
+  }
+}
+
+/** Return the rejoin credential only if it was issued for the given client_session_id. */
+export function getRejoinToken(meetingCode: string, clientSessionId: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(`${REJOIN_PREFIX}${normalizeCode(meetingCode)}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredRejoinCredential>;
+    if (parsed.clientSessionId !== clientSessionId || typeof parsed.token !== "string") {
+      return null;
+    }
+    return parsed.token;
+  } catch {
+    return null;
   }
 }
 
@@ -151,21 +219,34 @@ export interface TabSessionGuardHandle {
 
 /**
  * Asynchronous BroadcastChannel collision-detection handshake.
- * Resolves `ready` only after checking whether another active tab owns the
- * current `client_session_id` (handling rapid simultaneous duplicate-tab creation).
+ *
+ * Resolves `ready` only after checking whether another live tab owns the current
+ * `client_session_id`. Rules:
+ * - A tab announces `WHO_HAS` for its ID and waits `timeoutMs` before settling.
+ * - A settled tab owns its ID permanently and answers `WHO_HAS` with `IN_USE`; it never
+ *   surrenders its ID, whatever other tabs send.
+ * - An unsettled tab that hears `IN_USE` for its ID mints a fresh ID (it is the clone).
+ * - Two unsettled tabs with the same ID (simultaneous duplication) tie-break on their
+ *   random runtime tab IDs: the larger one yields.
+ * - Without BroadcastChannel no detection is possible, so the guard fails safe: it mints a
+ *   fresh ID and drops cloned join sessions instead of silently reusing a possibly cloned ID.
  */
 export function ensureUniqueTabSession(options?: {
   timeoutMs?: number;
   onCollision?: (newSessionId: string) => void;
 }): TabSessionGuardHandle {
-  const timeoutMs = options?.timeoutMs ?? 80;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TAB_GUARD_TIMEOUT_MS;
   let currentSessionId = getOrCreateClientSessionId();
 
-  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") {
-    return {
-      ready: Promise.resolve(currentSessionId),
-      cleanup: () => {},
-    };
+  if (typeof window === "undefined") {
+    return { ready: Promise.resolve(currentSessionId), cleanup: () => {} };
+  }
+
+  if (typeof BroadcastChannel === "undefined") {
+    console.warn(
+      "BroadcastChannel is unavailable; duplicate-tab detection cannot run. Using a fresh session identity for this tab."
+    );
+    return { ready: Promise.resolve(rotateClientSessionId()), cleanup: () => {} };
   }
 
   const runtimeTabId = generateCryptoId();
@@ -190,14 +271,9 @@ export function ensureUniqueTabSession(options?: {
   };
 
   const replaceSessionId = () => {
-    const freshId = generateCryptoId();
+    if (settled) return; // A settled tab owns its identity and never surrenders it.
+    const freshId = rotateClientSessionId();
     currentSessionId = freshId;
-    try {
-      window.sessionStorage.setItem(CLIENT_SESSION_KEY, freshId);
-    } catch {
-      // Ignore
-    }
-    clearAllJoinSessions();
     options?.onCollision?.(freshId);
     settle(freshId);
   };
@@ -221,7 +297,7 @@ export function ensureUniqueTabSession(options?: {
           tabId: runtimeTabId,
         });
       }
-    } else if (data.type === "IN_USE" && data.sessionId === currentSessionId) {
+    } else if (data.type === "IN_USE" && data.sessionId === currentSessionId && !settled) {
       replaceSessionId();
     }
   };
@@ -247,12 +323,6 @@ export function ensureUniqueTabSession(options?: {
       channel.close();
     },
   };
-}
-
-export function initTabSessionGuard(
-  onCollision?: (newSessionId: string) => void
-): () => void {
-  return ensureUniqueTabSession({ onCollision }).cleanup;
 }
 
 export function saveJoinSession(meetingCode: string, data: JoinMeetingResponse): void {

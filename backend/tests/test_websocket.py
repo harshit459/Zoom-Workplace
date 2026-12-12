@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.config import Settings
 from app.main import create_app
+from ws_helpers import ws_connect
 
 
 def _create_and_join(
@@ -35,9 +36,7 @@ def _create_and_join(
 def test_ws_valid_connection_receives_room_state_and_pong(client: TestClient) -> None:
     code, _secret, host_join, guest_join = _create_and_join(client)
 
-    with client.websocket_connect(
-        f"/ws/meetings/{code}?token={guest_join['participant_token']}"
-    ) as ws:
+    with ws_connect(client, code, guest_join['participant_token']) as ws:
         msg = ws.receive_json()
         assert msg["type"] == "room_state"
         pids = {p["id"] for p in msg["payload"]["participants"]}
@@ -54,14 +53,14 @@ def test_ws_rejects_invalid_token_removed_and_ended_meeting(client: TestClient) 
 
     # 1. Invalid token -> 4001
     with pytest.raises(WebSocketDisconnect) as exc_info:
-        with client.websocket_connect(f"/ws/meetings/{code}?token=bad-token"):
-            pass
+        with ws_connect(client, code, "bad-token") as ws_rejected:
+            ws_rejected.receive_json()
     assert exc_info.value.code == 4001
 
     # 2. Missing token -> 4001
     with pytest.raises(WebSocketDisconnect) as exc_info2:
-        with client.websocket_connect(f"/ws/meetings/{code}"):
-            pass
+        with ws_connect(client, code, None) as ws_rejected:
+            ws_rejected.receive_json()
     assert exc_info2.value.code == 4001
 
     # 3. Removed participant -> 4003 (with client_session_id) and 4001 (with old cleared token only)
@@ -72,17 +71,13 @@ def test_ws_rejects_invalid_token_removed_and_ended_meeting(client: TestClient) 
     assert rem.status_code == 200
 
     with pytest.raises(WebSocketDisconnect) as exc_rem:
-        with client.websocket_connect(
-            f"/ws/meetings/{code}?token={guest_join['participant_token']}&client_session_id=sess-guest-001"
-        ):
-            pass
+        with ws_connect(client, code, guest_join['participant_token'], "sess-guest-001") as ws_rejected:
+            ws_rejected.receive_json()
     assert exc_rem.value.code == 4003
 
     with pytest.raises(WebSocketDisconnect) as exc_old_tok:
-        with client.websocket_connect(
-            f"/ws/meetings/{code}?token={guest_join['participant_token']}"
-        ):
-            pass
+        with ws_connect(client, code, guest_join['participant_token']) as ws_rejected:
+            ws_rejected.receive_json()
     assert exc_old_tok.value.code == 4001
 
     # 4. Ended meeting -> 4010
@@ -93,8 +88,8 @@ def test_ws_rejects_invalid_token_removed_and_ended_meeting(client: TestClient) 
     assert end_res.status_code == 200
 
     with pytest.raises(WebSocketDisconnect) as exc_end:
-        with client.websocket_connect(f"/ws/meetings/{code}?token=anything"):
-            pass
+        with ws_connect(client, code, "anything") as ws_rejected:
+            ws_rejected.receive_json()
     assert exc_end.value.code == 4010
 
 
@@ -104,15 +99,11 @@ def test_ws_two_clients_join_media_update_and_leave_cleanup(
     code, _secret, host_join, guest_join = _create_and_join(client)
     room_manager = test_app.state.room_manager
 
-    with client.websocket_connect(
-        f"/ws/meetings/{code}?token={host_join['participant_token']}"
-    ) as ws_host:
+    with ws_connect(client, code, host_join['participant_token']) as ws_host:
         assert ws_host.receive_json()["type"] == "room_state"
         assert room_manager.get_connection_count(code) == 1
 
-        with client.websocket_connect(
-            f"/ws/meetings/{code}?token={guest_join['participant_token']}"
-        ) as ws_guest:
+        with ws_connect(client, code, guest_join['participant_token']) as ws_guest:
             assert ws_guest.receive_json()["type"] == "room_state"
             joined_evt = ws_host.receive_json()
             assert joined_evt["type"] == "participant_joined"
@@ -150,22 +141,24 @@ def test_ws_reconnect_replaces_socket_without_duplicate_participant(
     code, _secret, host_join, _guest_join = _create_and_join(client)
     room_manager = test_app.state.room_manager
 
-    with client.websocket_connect(
-        f"/ws/meetings/{code}?token={host_join['participant_token']}"
-    ) as ws1:
+    with ws_connect(client, code, host_join['participant_token']) as ws1:
         assert ws1.receive_json()["type"] == "room_state"
         assert room_manager.get_connection_count(code) == 1
 
-        # Rejoin via REST with same client_session_id
+        # Rejoin via REST with same client_session_id, proving possession with the rejoin token
         rejoined = client.post(
             f"/api/v1/meetings/{code}/join",
-            json={"display_name": "Host", "client_session_id": "sess-host-001"},
+            json={
+                "display_name": "Host",
+                "client_session_id": "sess-host-001",
+                "rejoin_token": host_join["rejoin_token"],
+            },
         ).json()
         assert rejoined["participant"]["id"] == host_join["participant"]["id"]
+        # Authenticated host stays host even though X-Host-Secret was omitted
+        assert rejoined["participant"]["is_host"] is True
 
-        with client.websocket_connect(
-            f"/ws/meetings/{code}?token={rejoined['participant_token']}"
-        ) as ws2:
+        with ws_connect(client, code, rejoined['participant_token']) as ws2:
             state = ws2.receive_json()
             assert state["type"] == "room_state"
             assert room_manager.get_connection_count(code) == 1
@@ -187,8 +180,8 @@ def test_ws_stale_token_rejected_after_rest_reconnect(
     room_manager = test_app.state.room_manager
 
     with (
-        client.websocket_connect(f"/ws/meetings/{code}?token={host_join_a['participant_token']}") as ws_a,
-        client.websocket_connect(f"/ws/meetings/{code}?token={guest_join['participant_token']}") as ws_guest,
+        ws_connect(client, code, host_join_a['participant_token']) as ws_a,
+        ws_connect(client, code, guest_join['participant_token']) as ws_guest,
     ):
         assert ws_a.receive_json()["type"] == "room_state"
         assert ws_a.receive_json()["type"] == "participant_joined"
@@ -212,9 +205,7 @@ def test_ws_stale_token_rejected_after_rest_reconnect(
         assert room_manager.get_connection_count(code) == 1
 
         # Token B connects and works normally
-        with client.websocket_connect(
-            f"/ws/meetings/{code}?token={host_join_b['participant_token']}"
-        ) as ws_b:
+        with ws_connect(client, code, host_join_b['participant_token']) as ws_b:
             assert ws_b.receive_json()["type"] == "room_state"
             assert ws_guest.receive_json()["type"] == "participant_joined"
             assert room_manager.get_connection_count(code) == 2
@@ -244,9 +235,7 @@ def test_ws_updates_last_activity_at_on_leave_and_disconnect(
     db_session.commit()
 
     # 1. Graceful leave updates last_activity_at
-    with client.websocket_connect(
-        f"/ws/meetings/{code}?token={guest_join['participant_token']}"
-    ) as ws_guest:
+    with ws_connect(client, code, guest_join['participant_token']) as ws_guest:
         assert ws_guest.receive_json()["type"] == "room_state"
         ws_guest.send_json({"type": "leave_meeting", "payload": {}})
 
@@ -260,9 +249,7 @@ def test_ws_updates_last_activity_at_on_leave_and_disconnect(
     m_after_leave.last_activity_at = old_ts
     db_session.commit()
 
-    with client.websocket_connect(
-        f"/ws/meetings/{code}?token={host_join['participant_token']}"
-    ) as ws_host:
+    with ws_connect(client, code, host_join['participant_token']) as ws_host:
         assert ws_host.receive_json()["type"] == "room_state"
 
     db_session.expire_all()

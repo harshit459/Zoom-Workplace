@@ -18,6 +18,7 @@ from app.database import (
     init_db,
 )
 from app.realtime.room_manager import RoomManager
+from app.routers.livekit_webhook import router as livekit_webhook_router
 from app.routers.meetings import router as meetings_router
 from app.routers.ws import router as ws_router
 from app.services.meeting_service import reconcile_stale_participants
@@ -89,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(meetings_router)
     app.include_router(ws_router)
+    app.include_router(livekit_webhook_router)
     return app
 
 

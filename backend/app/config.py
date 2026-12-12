@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     livekit_url: str = ""
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
+    # Short-lived media tokens: LiveKit refreshes tokens for connected participants, so this only
+    # bounds how long a leaked/retained token can be used to (re)connect. Revocation itself is
+    # enforced by the signed LiveKit webhook (see app/routers/livekit_webhook.py).
+    livekit_token_ttl_minutes: int = 15
 
     @field_validator("allowed_origins")
     @classmethod

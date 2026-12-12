@@ -8,7 +8,7 @@ import {
   muteParticipant,
   removeParticipant,
 } from "@/lib/api";
-import { clearJoinSession, getJoinSession, initTabSessionGuard } from "@/lib/storage";
+import { clearJoinSession, ensureUniqueTabSession, getJoinSession } from "@/lib/storage";
 import { useLiveKitRoom } from "@/hooks/useLiveKitRoom";
 import { useMeetingSocket } from "@/hooks/useMeetingSocket";
 import type {
@@ -49,25 +49,47 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
     toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   }, []);
 
+  // Teardown handles for the collision path; assigned after the hooks below are created.
+  const releaseSocketRef = useRef<() => void>(() => {});
+  const releaseMediaRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
-    const stopGuard = initTabSessionGuard(() => {
-      // Cloned tab detected: clear inherited session so user enters Pre-Join with a fresh identity
-      setSession(null);
-      setMeeting(null);
-      setParticipants([]);
+    let active = true;
+    setHydrated(false);
+
+    // The stored join session may have been cloned from another tab (browser "Duplicate Tab").
+    // Never read or connect it until the guard has confirmed this tab owns its identity.
+    const guard = ensureUniqueTabSession({
+      onCollision: () => {
+        // Another live tab owns this identity: release anything that might be using the cloned
+        // credentials (without sending leave_meeting, which would evict the real owner) and
+        // send this tab back through Pre-Join with its fresh identity.
+        releaseSocketRef.current();
+        void releaseMediaRef.current();
+        if (!active) return;
+        setSession(null);
+        setMeeting(null);
+        setParticipants([]);
+      },
     });
 
-    const stored = getJoinSession(meetingCode);
-    if (stored) {
-      setSession(stored);
-      setMeeting(stored.meeting);
-      setParticipants(stored.participants);
-      setIsMuted(stored.participant.is_muted);
-      setIsVideoOn(stored.participant.is_video_on);
-    }
-    setHydrated(true);
+    guard.ready.then(() => {
+      if (!active) return;
+      // On collision the guard has already cleared every cloned join session for this tab.
+      const stored = getJoinSession(meetingCode);
+      if (stored) {
+        setSession(stored);
+        setMeeting(stored.meeting);
+        setParticipants(stored.participants);
+        setIsMuted(stored.participant.is_muted);
+        setIsVideoOn(stored.participant.is_video_on);
+      }
+      setHydrated(true);
+    });
+
     return () => {
-      stopGuard();
+      active = false;
+      guard.cleanup();
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [meetingCode]);
@@ -139,7 +161,7 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
     [livekit]
   );
 
-  const { socketStatus, sendMediaStateUpdate, sendLeaveMeeting } = useMeetingSocket({
+  const { socketStatus, sendMediaStateUpdate, sendLeaveMeeting, disconnectSocket } = useMeetingSocket({
     meetingCode,
     session: terminalReason ? null : session,
     getLatestMediaPrefs: () => mediaPrefsRef.current,
@@ -155,6 +177,9 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
       setParticipants(newSession.participants);
     },
   });
+
+  releaseSocketRef.current = disconnectSocket;
+  releaseMediaRef.current = livekit.disconnectRoom;
 
   if (!hydrated) {
     return <div className="min-h-screen bg-[#131619]" />;

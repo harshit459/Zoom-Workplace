@@ -10,9 +10,12 @@ import {
   ensureUniqueTabSession,
   getHostSecret,
   getOrCreateClientSessionId,
+  getRejoinToken,
   getStoredDisplayName,
   hasHostSecret,
+  rotateClientSessionId,
   saveJoinSession,
+  saveRejoinToken,
   setStoredDisplayName,
 } from "@/lib/storage";
 import type { MeetingLookupResponse } from "@/types/meeting";
@@ -175,21 +178,40 @@ export default function PreJoinPage({
     setJoinError(null);
     try {
       setStoredDisplayName(trimmed, "tab");
-      const clientSessionId = getOrCreateClientSessionId();
-      const explicitHostSecret = hostMode ? getHostSecret(lookup.meeting_code) : null;
-      const res = await joinMeeting(
-        lookup.meeting_code,
-        {
-          display_name: trimmed,
-          client_session_id: clientSessionId,
-          initial_muted: muted,
-          initial_video_on: videoOn && !mediaError,
-        },
-        explicitHostSecret
-      );
-      saveJoinSession(lookup.meeting_code, res);
+      const meetingCode = lookup.meeting_code;
+      const explicitHostSecret = hostMode ? getHostSecret(meetingCode) : null;
+      const attemptJoin = (sessionId: string) =>
+        joinMeeting(
+          meetingCode,
+          {
+            display_name: trimmed,
+            client_session_id: sessionId,
+            initial_muted: muted,
+            initial_video_on: videoOn && !mediaError,
+            rejoin_token: getRejoinToken(meetingCode, sessionId),
+          },
+          explicitHostSecret
+        );
+
+      let clientSessionId = getOrCreateClientSessionId();
+      let res;
+      try {
+        res = await attemptJoin(clientSessionId);
+      } catch (err) {
+        if (!(err instanceof ApiClientError) || err.code !== "PARTICIPANT_SESSION_CONFLICT") {
+          throw err;
+        }
+        // This tab cannot prove ownership of its session ID (credential lost, or the ID belongs to
+        // another tab). Never take that session over: start a fresh identity and join as new.
+        clientSessionId = rotateClientSessionId();
+        res = await attemptJoin(clientSessionId);
+      }
+      if (res.rejoin_token) {
+        saveRejoinToken(meetingCode, clientSessionId, res.rejoin_token);
+      }
+      saveJoinSession(meetingCode, res);
       stopMediaTracks();
-      router.push(`/room/${lookup.meeting_code}`);
+      router.push(`/room/${meetingCode}`);
     } catch (err) {
       if (err instanceof ApiClientError) {
         setJoinError(err.message);

@@ -14,8 +14,10 @@ class RoomManager:
         self._lock = asyncio.Lock()
 
     async def connect(self, meeting_code: str, participant_id: str, websocket: WebSocket) -> None:
-        """Accept and register a participant WebSocket, replacing any stale socket for that participant."""
-        await websocket.accept()
+        """Register an already-accepted, authenticated participant WebSocket.
+
+        Any stale socket for the same participant is replaced and closed.
+        """
         stale_socket: WebSocket | None = None
         async with self._lock:
             room = self._rooms.setdefault(meeting_code, {})

@@ -125,6 +125,15 @@ export async function lookupMeeting(
   );
 }
 
+/** Browser identity for join requests; optional so joining still works when storage is blocked. */
+function optionalWorkspaceKey(): string | null {
+  try {
+    return getOrCreateWorkspaceKey();
+  } catch {
+    return null;
+  }
+}
+
 export async function joinMeeting(
   meetingCode: string,
   payload: JoinMeetingRequest,
@@ -134,6 +143,11 @@ export async function joinMeeting(
   const headers: Record<string, string> = {};
   if (hostSecret) {
     headers["X-Host-Secret"] = hostSecret;
+  }
+  // Lets the server keep a participant removed by the host out of the meeting from this browser.
+  const workspaceKey = optionalWorkspaceKey();
+  if (workspaceKey) {
+    headers["X-Workspace-Key"] = workspaceKey;
   }
   return request<JoinMeetingResponse>(`/api/v1/meetings/${encodeURIComponent(code)}/join`, {
     method: "POST",

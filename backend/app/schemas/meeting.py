@@ -77,6 +77,8 @@ class JoinMeetingRequest(BaseModel):
     client_session_id: str = Field(..., min_length=8, max_length=64)
     initial_muted: bool = False
     initial_video_on: bool = True
+    # Proof of possession required to reclaim an existing participant for this client_session_id.
+    rejoin_token: str | None = Field(default=None, max_length=128)
 
     @field_validator("display_name", "client_session_id")
     @classmethod
@@ -85,6 +87,14 @@ class JoinMeetingRequest(BaseModel):
         if not cleaned:
             raise ValueError("Field cannot be blank")
         return cleaned
+
+    @field_validator("rejoin_token")
+    @classmethod
+    def _normalize_rejoin_token(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class MeetingSummary(BaseModel):
@@ -180,6 +190,8 @@ class JoinMeetingResponse(BaseModel):
     meeting: MeetingSummary
     participant: ParticipantPublic
     participant_token: str
+    # Issued only when a new rejoin credential was minted; null means "keep the one you hold".
+    rejoin_token: str | None = None
     livekit: LiveKitJoinInfo
     participants: list[ParticipantPublic]
 

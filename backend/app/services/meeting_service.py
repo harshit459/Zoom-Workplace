@@ -175,6 +175,18 @@ def require_workspace_hash(workspace_key: str | None, settings: Settings) -> str
     return hash_secret(cleaned, pepper=settings.host_auth_pepper)
 
 
+def device_key_hash(workspace_key: str | None, settings: Settings) -> str | None:
+    """Hash the browser's persistent workspace key for removal enforcement (domain-separated).
+
+    The "device:" prefix keeps this hash distinct from owner_workspace_hash so participant rows
+    never reveal which workspace owns a meeting.
+    """
+    cleaned = (workspace_key or "").strip()
+    if len(cleaned) < 16:
+        return None
+    return hash_secret(f"device:{cleaned}", pepper=settings.host_auth_pepper)
+
+
 def reconcile_stale_participants(db: Session) -> int:
     """Mark stale 'joined' participants as 'left' and invalidate old tokens on server startup."""
     now = utc_now()
@@ -389,8 +401,17 @@ def join_meeting(
     payload: JoinMeetingRequest,
     host_secret: str | None,
     settings: Settings,
+    workspace_key: str | None = None,
 ) -> JoinMeetingResponse:
-    """Join an active meeting (or start a scheduled meeting if verified host)."""
+    """Join an active meeting (or start a scheduled meeting if verified host).
+
+    Identity rules:
+    - A new client_session_id creates a new participant and receives a fresh rejoin_token.
+    - Reclaiming an existing client_session_id requires proof of possession: its rejoin_token,
+      or (for a host row only) a valid host_secret. Otherwise 409 PARTICIPANT_SESSION_CONFLICT.
+    - An authenticated host is never demoted on rejoin.
+    - Removed participants are blocked by client_session_id and by browser device key.
+    """
     normalized_code = normalize_meeting_code(meeting_code)
     meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
     if not meeting:
@@ -402,15 +423,11 @@ def join_meeting(
 
     _raise_if_terminal(meeting)
 
-    is_host = verify_secret(host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper)
+    pepper = settings.host_auth_pepper
+    host_secret_valid = verify_secret(host_secret, meeting.host_secret_hash, pepper=pepper)
 
-    if meeting.status == "scheduled":
-        if not is_host:
-            raise ApiError(409, "MEETING_NOT_STARTED", "Waiting for the host to start this meeting.")
-        meeting.status = "active"
-        meeting.started_at = now
-        meeting.last_activity_at = now
-        meeting.updated_at = now
+    if meeting.status == "scheduled" and not host_secret_valid:
+        raise ApiError(409, "MEETING_NOT_STARTED", "Waiting for the host to start this meeting.")
 
     existing_participant = db.scalar(
         select(Participant).where(
@@ -421,8 +438,50 @@ def join_meeting(
     if existing_participant and existing_participant.status == "removed":
         raise ApiError(403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host.")
 
+    device_hash = device_key_hash(workspace_key, settings)
+    if device_hash and not host_secret_valid:
+        removed_on_device = db.scalar(
+            select(Participant.id)
+            .where(
+                Participant.meeting_id == meeting.id,
+                Participant.device_key_hash == device_hash,
+                Participant.status == "removed",
+            )
+            .limit(1)
+        )
+        if removed_on_device:
+            raise ApiError(
+                403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host."
+            )
+
+    issued_rejoin_token: str | None = None
+    if existing_participant:
+        proof_by_rejoin = verify_secret(
+            payload.rejoin_token, existing_participant.rejoin_token_hash, pepper=pepper
+        )
+        proof_by_host = existing_participant.is_host and host_secret_valid
+        if not (proof_by_rejoin or proof_by_host):
+            raise ApiError(
+                409,
+                "PARTICIPANT_SESSION_CONFLICT",
+                "This session identifier is already in use. Start a new session to join.",
+            )
+        is_host = existing_participant.is_host or host_secret_valid
+        if not proof_by_rejoin:
+            issued_rejoin_token = secrets.token_urlsafe(32)
+    else:
+        is_host = host_secret_valid
+        issued_rejoin_token = secrets.token_urlsafe(32)
+
+    if meeting.status == "scheduled":
+        meeting.status = "active"
+        meeting.started_at = now
+        meeting.last_activity_at = now
+        meeting.updated_at = now
+
     participant_token = secrets.token_urlsafe(32)
-    token_hash = hash_secret(participant_token, pepper=settings.host_auth_pepper)
+    token_hash = hash_secret(participant_token, pepper=pepper)
+    rejoin_hash = hash_secret(issued_rejoin_token, pepper=pepper) if issued_rejoin_token else None
 
     if existing_participant:
         participant = existing_participant
@@ -434,12 +493,18 @@ def join_meeting(
         participant.left_at = None
         participant.last_seen_at = now
         participant.participant_token_hash = token_hash
+        if rejoin_hash:
+            participant.rejoin_token_hash = rejoin_hash
+        if device_hash:
+            participant.device_key_hash = device_hash
     else:
         participant = Participant(
             meeting_id=meeting.id,
             display_name=payload.display_name,
             client_session_id=payload.client_session_id,
             participant_token_hash=token_hash,
+            rejoin_token_hash=rejoin_hash,
+            device_key_hash=device_hash,
             is_host=is_host,
             status="joined",
             is_muted=payload.initial_muted,
@@ -474,6 +539,7 @@ def join_meeting(
         meeting=_to_meeting_summary(db, meeting, settings),
         participant=ParticipantPublic.model_validate(participant),
         participant_token=participant_token,
+        rejoin_token=issued_rejoin_token,
         livekit=livekit_info,
         participants=[ParticipantPublic.model_validate(p) for p in active_participants],
     )

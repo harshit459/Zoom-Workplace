@@ -92,11 +92,18 @@ def join_meeting(
     meeting_code: str,
     payload: JoinMeetingRequest,
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
+    x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> JoinMeetingResponse:
-    """Join an active meeting (or start a scheduled meeting as verified host)."""
-    return meeting_service.join_meeting(db, meeting_code, payload, x_host_secret, settings)
+    """Join an active meeting (or start a scheduled meeting as verified host).
+
+    X-Workspace-Key is optional here; when present it identifies the browser so that a
+    participant removed by the host cannot rejoin from the same browser with a new session ID.
+    """
+    return meeting_service.join_meeting(
+        db, meeting_code, payload, x_host_secret, settings, workspace_key=x_workspace_key
+    )
 
 
 @router.delete("/{meeting_code}", response_model=CancelMeetingResponse)

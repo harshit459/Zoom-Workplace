@@ -13,6 +13,7 @@ from app.database import create_db_engine, init_db
 from app.main import create_app
 from app.models.meeting import Meeting
 from app.models.participant import Participant
+from ws_helpers import ws_connect
 
 
 def test_whitespace_validation_returns_400_not_500(client: TestClient) -> None:
@@ -204,8 +205,8 @@ def test_startup_reconciles_stale_joined_participants_across_restart(tmp_path: P
             assert p.participant_token_hash is None
 
         with pytest.raises(WebSocketDisconnect) as exc_old:
-            with client_b.websocket_connect(f"/ws/meetings/{code}?token={old_token}"):
-                pass
+            with ws_connect(client_b, code, old_token) as ws_rejected:
+                ws_rejected.receive_json()
         assert exc_old.value.code == 4001
 
         # Rejoin using same client_session_id -> reuses same participant record with fresh token

@@ -62,12 +62,32 @@ def _ensure_meetings_workspace_column(target_engine: Engine) -> None:
             )
 
 
+def _ensure_participant_security_columns(target_engine: Engine) -> None:
+    """Idempotently add rejoin_token_hash / device_key_hash to existing participants tables."""
+    inspector = inspect(target_engine)
+    if "participants" not in inspector.get_table_names():
+        return
+    columns = {col["name"] for col in inspector.get_columns("participants")}
+    with target_engine.begin() as conn:
+        if "rejoin_token_hash" not in columns:
+            conn.execute(text("ALTER TABLE participants ADD COLUMN rejoin_token_hash VARCHAR(64);"))
+        if "device_key_hash" not in columns:
+            conn.execute(text("ALTER TABLE participants ADD COLUMN device_key_hash VARCHAR(64);"))
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_participants_meeting_device "
+                "ON participants (meeting_id, device_key_hash);"
+            )
+        )
+
+
 def init_db(target_engine: Engine) -> None:
     """Create all database tables on the provided engine and apply additive migrations."""
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=target_engine)
     _ensure_meetings_workspace_column(target_engine)
+    _ensure_participant_security_columns(target_engine)
 
 
 def check_db_connection(db: Session) -> bool:

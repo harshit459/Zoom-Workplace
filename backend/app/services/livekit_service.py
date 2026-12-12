@@ -1,5 +1,6 @@
 """LiveKit Cloud JWT minting and optional server-side room/track controls."""
 
+import asyncio
 from datetime import timedelta
 import logging
 
@@ -9,6 +10,26 @@ from app.config import Settings
 from app.schemas.meeting import LiveKitJoinInfo
 
 logger = logging.getLogger(__name__)
+
+
+class LiveKitWebhookError(Exception):
+    """Raised when a LiveKit webhook request fails signature or body-hash verification."""
+
+
+def parse_livekit_webhook(settings: Settings, body: str, authorization: str | None) -> api.WebhookEvent:
+    """Verify a LiveKit webhook (JWT signed with our API secret + body sha256) and parse it."""
+    token = (authorization or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    if not token:
+        raise LiveKitWebhookError("missing authorization")
+    receiver = api.WebhookReceiver(
+        api.TokenVerifier(settings.livekit_api_key.strip(), settings.livekit_api_secret.strip())
+    )
+    try:
+        return receiver.receive(body, token)
+    except Exception as exc:  # signature, expiry, hash mismatch or malformed body
+        raise LiveKitWebhookError(str(exc)) from exc
 
 
 def build_livekit_join_info(
@@ -32,14 +53,17 @@ def build_livekit_join_info(
         can_publish=True,
         can_subscribe=True,
         can_publish_data=True,
+        can_update_own_metadata=False,
         room_admin=False,
+        room_create=False,
     )
 
+    ttl_minutes = max(1, settings.livekit_token_ttl_minutes)
     jwt_token = (
         api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
         .with_identity(participant_id)
         .with_name(display_name)
-        .with_ttl(timedelta(hours=2))
+        .with_ttl(timedelta(minutes=ttl_minutes))
         .with_grants(grants)
         .to_jwt()
     )
@@ -102,7 +126,12 @@ async def remove_livekit_participant(
     meeting_code: str,
     participant_id: str,
 ) -> None:
-    """Best-effort server-side LiveKit participant removal when configured."""
+    """Server-side LiveKit participant removal when configured (one retry on failure).
+
+    A participant that is not currently connected yields an error from LiveKit, which is expected
+    and logged at debug level after the retry. Reconnection attempts with a retained token are
+    rejected separately by the LiveKit webhook handler.
+    """
     if not settings.livekit_configured:
         return
 
@@ -112,15 +141,21 @@ async def remove_livekit_participant(
         api_secret=settings.livekit_api_secret.strip(),
     )
     try:
-        await lk_api.room.remove_participant(
-            api.RoomParticipantIdentity(room=meeting_code, identity=participant_id)
-        )
-    except Exception:
-        logger.warning(
-            "Failed to remove participant=%s from LiveKit room=%s",
-            participant_id,
-            meeting_code,
-        )
+        for attempt in range(2):
+            try:
+                await lk_api.room.remove_participant(
+                    api.RoomParticipantIdentity(room=meeting_code, identity=participant_id)
+                )
+                return
+            except Exception:
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
+                    continue
+                logger.warning(
+                    "Failed to remove participant=%s from LiveKit room=%s",
+                    participant_id,
+                    meeting_code,
+                )
     finally:
         await lk_api.aclose()
 

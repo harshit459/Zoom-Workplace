@@ -6,7 +6,9 @@ import {
   clearJoinSession,
   getHostSecret,
   getOrCreateClientSessionId,
+  getRejoinToken,
   saveJoinSession,
+  saveRejoinToken,
 } from "@/lib/storage";
 import type {
   ClientWsEvent,
@@ -63,6 +65,8 @@ export function useMeetingSocket({
   const attemptRef = useRef(0);
   const unmountedRef = useRef(false);
   const currentTokenRef = useRef<string | null>(null);
+  // Bumped whenever the socket is torn down locally so in-flight reconnects are abandoned.
+  const generationRef = useRef(0);
   const sessionIsHostRef = useRef<boolean>(Boolean(session?.participant.is_host));
   sessionIsHostRef.current = Boolean(session?.participant.is_host);
 
@@ -133,9 +137,31 @@ export function useMeetingSocket({
     setStatus("disconnected");
   }, [clearTimers, meetingCode]);
 
+  /**
+   * Close the socket locally WITHOUT sending leave_meeting (used when this tab must stop using a
+   * session, e.g. a duplicate-tab collision). Pending reconnects are cancelled.
+   */
+  const disconnectSocket = useCallback(() => {
+    generationRef.current += 1;
+    clearTimers();
+    const ws = wsRef.current;
+    wsRef.current = null;
+    currentTokenRef.current = null;
+    if (ws) {
+      try {
+        ws.onclose = null;
+        ws.close(1000, "Session released");
+      } catch {
+        // Ignore
+      }
+    }
+    setStatus("disconnected");
+  }, [clearTimers]);
+
   const connectWithToken = useCallback(
     (token: string, displayName: string) => {
       if (unmountedRef.current || intentionalLeaveRef.current || terminalRef.current) return;
+      const generation = generationRef.current;
 
       // Prevent duplicate sockets
       if (wsRef.current) {
@@ -154,18 +180,20 @@ export function useMeetingSocket({
       setStatus(attemptRef.current > 0 ? "reconnecting" : "connecting");
 
       const clientSessionId = getOrCreateClientSessionId();
-      const wsUrl = `${WS_BASE}/ws/meetings/${encodeURIComponent(
-        meetingCode
-      )}?token=${encodeURIComponent(token)}&client_session_id=${encodeURIComponent(
-        clientSessionId
-      )}`;
+      // Credentials are sent in the first frame, never in the URL (keeps them out of access logs).
+      const wsUrl = `${WS_BASE}/ws/meetings/${encodeURIComponent(meetingCode)}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (unmountedRef.current || wsRef.current !== ws) return;
-        setStatus("connected");
+        ws.send(
+          JSON.stringify({
+            type: "auth",
+            payload: { token, client_session_id: clientSessionId },
+          })
+        );
         // Reset reconnect attempt counter only after connection remains stable for 30s
         stabilityTimerRef.current = setTimeout(() => {
           if (!unmountedRef.current && wsRef.current === ws) {
@@ -186,6 +214,8 @@ export function useMeetingSocket({
           const msg = JSON.parse(evt.data as string) as ServerWsEvent;
           switch (msg.type) {
             case "room_state":
+              // room_state is the server's acknowledgement of a successful auth frame.
+              setStatus("connected");
               callbacksRef.current.onRoomState(msg.payload.meeting, msg.payload.participants);
               break;
             case "participant_joined":
@@ -262,27 +292,47 @@ export function useMeetingSocket({
         setStatus("reconnecting");
 
         reconnectTimerRef.current = setTimeout(async () => {
-          if (unmountedRef.current || intentionalLeaveRef.current || terminalRef.current) return;
+          const abandoned = () =>
+            unmountedRef.current ||
+            intentionalLeaveRef.current ||
+            terminalRef.current ||
+            generationRef.current !== generation;
+          if (abandoned()) return;
           try {
             const prefs = callbacksRef.current.getLatestMediaPrefs();
             const explicitHostSecret = sessionIsHostRef.current
               ? getHostSecret(meetingCode)
               : null;
+            const sessionId = getOrCreateClientSessionId();
             const refreshed = await joinMeeting(
               meetingCode,
               {
                 display_name: displayName,
-                client_session_id: getOrCreateClientSessionId(),
+                client_session_id: sessionId,
                 initial_muted: prefs.isMuted,
                 initial_video_on: prefs.isVideoOn,
+                rejoin_token: getRejoinToken(meetingCode, sessionId),
               },
               explicitHostSecret
             );
+            if (abandoned()) return;
+            if (refreshed.rejoin_token) {
+              saveRejoinToken(meetingCode, sessionId, refreshed.rejoin_token);
+            }
             saveJoinSession(meetingCode, refreshed);
             callbacksRef.current.onSessionRefreshed(refreshed);
             connectWithToken(refreshed.participant_token, refreshed.participant.display_name);
           } catch (err) {
+            if (abandoned()) return;
             if (err instanceof ApiClientError) {
+              if (err.code === "PARTICIPANT_SESSION_CONFLICT") {
+                // This tab can no longer prove ownership of the participant; never retry blindly.
+                terminalRef.current = true;
+                clearJoinSession(meetingCode);
+                callbacksRef.current.onTerminalState("unauthorized");
+                setStatus("disconnected");
+                return;
+              }
               if (err.code === "PARTICIPANT_REMOVED" || err.status === 403) {
                 terminalRef.current = true;
                 clearJoinSession(meetingCode);
@@ -335,16 +385,24 @@ export function useMeetingSocket({
   const displayName = session?.participant.display_name ?? null;
 
   useEffect(() => {
-    if (!token || !displayName) return;
+    if (!token || !displayName) {
+      // Session cleared (e.g. duplicate-tab collision or terminal state): never keep using a
+      // socket authenticated with the previous credentials.
+      if (wsRef.current || reconnectTimerRef.current) {
+        disconnectSocket();
+      }
+      return;
+    }
     if (currentTokenRef.current === token && wsRef.current) {
       return;
     }
     connectWithToken(token, displayName);
-  }, [token, displayName, connectWithToken]);
+  }, [token, displayName, connectWithToken, disconnectSocket]);
 
   return {
     socketStatus: status,
     sendMediaStateUpdate,
     sendLeaveMeeting,
+    disconnectSocket,
   };
 }

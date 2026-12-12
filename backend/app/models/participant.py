@@ -22,6 +22,10 @@ class Participant(Base):
     display_name: Mapped[str] = mapped_column(String(60), nullable=False)
     client_session_id: Mapped[str] = mapped_column(String(64), nullable=False)
     participant_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Server-issued proof-of-possession for reclaiming this row by client_session_id.
+    rejoin_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Hash of the joining browser's persistent workspace key; used to keep removed devices out.
+    device_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_host: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="joined")
     is_muted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -36,4 +40,5 @@ class Participant(Base):
         CheckConstraint("status IN ('joined', 'left', 'removed')", name="ck_participants_status"),
         UniqueConstraint("meeting_id", "client_session_id", name="uq_participants_meeting_client"),
         Index("ix_participants_meeting_status", "meeting_id", "status"),
+        Index("ix_participants_meeting_device", "meeting_id", "device_key_hash"),
     )

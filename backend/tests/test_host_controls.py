@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models.meeting import Meeting
 from app.models.participant import Participant
+from ws_helpers import ws_connect
 
 
 def _setup_room(client: TestClient):
@@ -51,9 +52,7 @@ def test_host_mute_all_and_single_mute_broadcasts(
     host_headers = {"Authorization": f"Bearer {host_join['participant_token']}"}
     guest_id = guest_join["participant"]["id"]
 
-    with client.websocket_connect(
-        f"/ws/meetings/{code}?token={guest_join['participant_token']}"
-    ) as ws_guest:
+    with ws_connect(client, code, guest_join['participant_token']) as ws_guest:
         assert ws_guest.receive_json()["type"] == "room_state"
 
         # 1. Mute single participant
@@ -103,8 +102,8 @@ def test_host_remove_participant_closes_ws_and_invalidates_token(
     guest_id = guest_join["participant"]["id"]
 
     with (
-        client.websocket_connect(f"/ws/meetings/{code}?token={host_join['participant_token']}") as ws_host,
-        client.websocket_connect(f"/ws/meetings/{code}?token={guest_join['participant_token']}") as ws_guest,
+        ws_connect(client, code, host_join['participant_token']) as ws_host,
+        ws_connect(client, code, guest_join['participant_token']) as ws_guest,
     ):
         assert ws_host.receive_json()["type"] == "room_state"
         assert ws_host.receive_json()["type"] == "participant_joined"
@@ -155,8 +154,8 @@ def test_host_end_meeting_notifies_all_and_blocks_rejoin(
     code, host_secret, host_join, guest_join = _setup_room(client)
 
     with (
-        client.websocket_connect(f"/ws/meetings/{code}?token={host_join['participant_token']}") as ws_host,
-        client.websocket_connect(f"/ws/meetings/{code}?token={guest_join['participant_token']}") as ws_guest,
+        ws_connect(client, code, host_join['participant_token']) as ws_host,
+        ws_connect(client, code, guest_join['participant_token']) as ws_guest,
     ):
         assert ws_host.receive_json()["type"] == "room_state"
         assert ws_host.receive_json()["type"] == "participant_joined"
@@ -216,8 +215,8 @@ def test_ws_host_commands_verified_against_db_is_host(
     code, _secret, host_join, guest_join = _setup_room(client)
 
     with (
-        client.websocket_connect(f"/ws/meetings/{code}?token={host_join['participant_token']}") as ws_host,
-        client.websocket_connect(f"/ws/meetings/{code}?token={guest_join['participant_token']}") as ws_guest,
+        ws_connect(client, code, host_join['participant_token']) as ws_host,
+        ws_connect(client, code, guest_join['participant_token']) as ws_guest,
     ):
         assert ws_host.receive_json()["type"] == "room_state"
         assert ws_host.receive_json()["type"] == "participant_joined"

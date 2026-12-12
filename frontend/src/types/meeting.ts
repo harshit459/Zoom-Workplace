@@ -66,6 +66,8 @@ export interface JoinMeetingRequest {
   client_session_id: string;
   initial_muted: boolean;
   initial_video_on: boolean;
+  /** Server-issued proof of possession; required to reclaim an existing client_session_id. */
+  rejoin_token?: string | null;
 }
 
 export interface ParticipantPublic {
@@ -86,6 +88,8 @@ export interface JoinMeetingResponse {
   meeting: MeetingSummary;
   participant: ParticipantPublic;
   participant_token: string;
+  /** Present only when the server minted a new rejoin credential; null means keep the current one. */
+  rejoin_token?: string | null;
   livekit: LiveKitJoinInfo;
   participants: ParticipantPublic[];
 }
@@ -153,6 +157,7 @@ export type ServerWsEvent =
     };
 
 export type ClientWsEvent =
+  | { type: "auth"; payload: { token: string; client_session_id?: string } }
   | { type: "ping"; payload: Record<string, never> }
   | { type: "media_state_update"; payload: { is_muted: boolean; is_video_on: boolean } }
   | { type: "leave_meeting"; payload: Record<string, never> };

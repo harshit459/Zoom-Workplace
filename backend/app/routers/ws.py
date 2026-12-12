@@ -1,10 +1,11 @@
 """WebSocket endpoint for real-time meeting room state and host controls."""
 
+import asyncio
 from datetime import timedelta
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -84,40 +85,72 @@ def _revalidate_ws_session(
     return None
 
 
+WS_AUTH_TIMEOUT_SECONDS = 10.0
+
+
+async def _receive_auth_message(websocket: WebSocket) -> tuple[str | None, str | None]:
+    """Wait for the first client frame, which must be {"type": "auth", "payload": {"token": ...}}.
+
+    Credentials travel in the message body instead of the URL so they never appear in proxy or
+    server access logs. Returns (token, client_session_id); token is None when auth is invalid.
+    """
+    try:
+        message = await asyncio.wait_for(websocket.receive_json(), timeout=WS_AUTH_TIMEOUT_SECONDS)
+    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError, KeyError):
+        return None, None
+    if not isinstance(message, dict) or message.get("type") != "auth":
+        return None, None
+    payload = message.get("payload")
+    if not isinstance(payload, dict):
+        return None, None
+    token = payload.get("token")
+    session_id = payload.get("client_session_id")
+    token_str = token.strip() if isinstance(token, str) and token.strip() else None
+    session_str = session_id.strip() if isinstance(session_id, str) and session_id.strip() else None
+    return token_str, session_str
+
+
+async def _close_quietly(websocket: WebSocket, code: int, reason: str) -> None:
+    try:
+        await websocket.close(code=code, reason=reason)
+    except Exception:
+        pass
+
+
 @router.websocket("/ws/meetings/{meeting_code}")
 async def meeting_websocket(
     websocket: WebSocket,
     meeting_code: str,
-    token: str | None = Query(default=None),
-    client_session_id: str | None = Query(default=None),
 ) -> None:
-    """Authenticate and manage a participant's real-time WebSocket session."""
+    """Authenticate (first-message auth) and manage a participant's real-time WebSocket session."""
     settings: Settings = websocket.app.state.settings
     session_factory = websocket.app.state.session_local
     room_manager: RoomManager = websocket.app.state.room_manager
     normalized_code = normalize_meeting_code(meeting_code)
 
-    if not token or not token.strip():
-        await websocket.close(code=4001, reason="Unauthorized")
+    await websocket.accept()
+    token, client_session_id = await _receive_auth_message(websocket)
+    if not token:
+        await _close_quietly(websocket, 4001, "Unauthorized")
         return
 
-    token_hash = hash_secret(token.strip(), pepper=settings.host_auth_pepper)
+    token_hash = hash_secret(token, pepper=settings.host_auth_pepper)
 
     with session_factory() as db:
         meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
         if not meeting:
-            await websocket.close(code=4001, reason="Unauthorized")
+            await _close_quietly(websocket, 4001, "Unauthorized")
             return
 
         if meeting_service.evaluate_meeting_lifecycle(db, meeting):
             db.commit()
 
         if meeting.status in ("ended", "expired", "cancelled"):
-            await websocket.close(code=4010, reason="Meeting ended")
+            await _close_quietly(websocket, 4010, "Meeting ended")
             return
 
         if meeting.status != "active":
-            await websocket.close(code=4001, reason="Unauthorized")
+            await _close_quietly(websocket, 4001, "Unauthorized")
             return
 
         participant = db.scalar(
@@ -130,24 +163,24 @@ async def meeting_websocket(
             by_session = db.scalar(
                 select(Participant).where(
                     Participant.meeting_id == meeting.id,
-                    Participant.client_session_id == client_session_id.strip(),
+                    Participant.client_session_id == client_session_id,
                     Participant.status == "removed",
                 )
             )
             if by_session:
-                await websocket.close(code=4003, reason="Participant removed")
+                await _close_quietly(websocket, 4003, "Participant removed")
                 return
 
         if not participant:
-            await websocket.close(code=4001, reason="Unauthorized")
+            await _close_quietly(websocket, 4001, "Unauthorized")
             return
 
         if participant.status == "removed":
-            await websocket.close(code=4003, reason="Participant removed")
+            await _close_quietly(websocket, 4003, "Participant removed")
             return
 
         if participant.status != "joined":
-            await websocket.close(code=4001, reason="Unauthorized")
+            await _close_quietly(websocket, 4001, "Unauthorized")
             return
 
         meeting_id = meeting.id
@@ -258,10 +291,9 @@ async def meeting_websocket(
                     "participant_left",
                     {"participant_id": participant_id, "reason": "left"},
                 )
-                try:
-                    await websocket.close(code=1000, reason="Left meeting")
-                except Exception:
-                    pass
+                await _close_quietly(websocket, 1000, "Left meeting")
+                # A participant who has left must not keep listening via its LiveKit connection.
+                await remove_livekit_participant(settings, normalized_code, participant_id)
                 return
 
             elif event_type == "host_mute_all":

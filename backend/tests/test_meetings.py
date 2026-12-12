@@ -200,14 +200,23 @@ def test_reconnect_same_client_session_does_not_duplicate_participant(client: Te
     )
     assert first.status_code == 200
     p1_id = first.json()["participant"]["id"]
+    rejoin_token = first.json()["rejoin_token"]
+    assert rejoin_token
 
+    # Reclaiming the same client_session_id requires the server-issued rejoin credential.
     second = client.post(
         f"/api/v1/meetings/{code}/join",
-        json={"display_name": "Priya Updated", "client_session_id": "sess-priya-123"},
+        json={
+            "display_name": "Priya Updated",
+            "client_session_id": "sess-priya-123",
+            "rejoin_token": rejoin_token,
+        },
     )
     assert second.status_code == 200
     assert second.json()["participant"]["id"] == p1_id
     assert len(second.json()["participants"]) == 1
+    # Rejoin authenticated by the rejoin token keeps the existing credential (no rotation).
+    assert second.json()["rejoin_token"] is None
 
 
 def test_cancel_scheduled_meeting_auth_and_lifecycle(client: TestClient) -> None:
