@@ -147,7 +147,7 @@ describe("Workspace key & explicit host/guest lookup", () => {
       fireEvent.click(resumeBtn);
     });
 
-    expect(await screen.findByRole("button", { name: /Start Meeting/i })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Start$/i })).toBeTruthy();
   });
 
   it("throws WorkspaceStorageError and prevents workspace API calls when localStorage or crypto fails", async () => {

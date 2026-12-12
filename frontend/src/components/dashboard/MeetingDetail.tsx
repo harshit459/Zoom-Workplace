@@ -12,12 +12,19 @@ import { Button, buttonClassNames } from "@/components/ui/Button";
 interface MeetingDetailProps {
   meeting: MeetingSummary | null;
   onCancelMeeting: (meetingCode: string) => Promise<void>;
+  onDeleteMeeting?: (meetingCode: string) => Promise<void>;
 }
 
-export function MeetingDetail({ meeting, onCancelMeeting }: MeetingDetailProps) {
+export function MeetingDetail({
+  meeting,
+  onCancelMeeting,
+  onDeleteMeeting,
+}: MeetingDetailProps) {
   const [copiedKey, setCopiedKey] = useState<"id" | "invite" | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!meeting) {
     return (
@@ -32,8 +39,12 @@ export function MeetingDetail({ meeting, onCancelMeeting }: MeetingDetailProps) 
   }
 
   const isHost = hasHostSecret(meeting.meeting_code);
+  const isTerminal =
+    meeting.status === "ended" ||
+    meeting.status === "expired" ||
+    meeting.status === "cancelled";
   const canStart = meeting.status === "scheduled" && isHost;
-  const canJoin = meeting.status === "active" || canStart;
+  const canJoin = !isTerminal && (meeting.status === "active" || canStart);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const inviteUrl = origin ? `${origin}/join/${meeting.invite_token}` : meeting.invite_url;
@@ -55,6 +66,17 @@ export function MeetingDetail({ meeting, onCancelMeeting }: MeetingDetailProps) 
       setConfirmCancel(false);
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!onDeleteMeeting) return;
+    setDeleting(true);
+    try {
+      await onDeleteMeeting(meeting.meeting_code);
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -95,8 +117,39 @@ export function MeetingDetail({ meeting, onCancelMeeting }: MeetingDetailProps) 
               Cancel Meeting
             </Button>
           )}
+          {isTerminal && onDeleteMeeting && !confirmDelete && (
+            <Button
+              variant="outline"
+              onClick={() => setConfirmDelete(true)}
+              className="text-[#E02828] hover:bg-[#FEF2F2] hover:text-[#E02828]"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete
+            </Button>
+          )}
         </div>
       </div>
+
+      {confirmDelete && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-[13px]">
+          <span className="font-medium text-[#991B1B]">
+            Permanently delete this meeting from your history?
+          </span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>
+              Keep
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={deleting}
+              onClick={handleConfirmDelete}
+            >
+              {deleting ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {confirmCancel && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-[13px]">
@@ -146,47 +199,54 @@ export function MeetingDetail({ meeting, onCancelMeeting }: MeetingDetailProps) 
           </div>
         )}
 
-        <div className="rounded-[10px] border border-[#E5E7EB] bg-[#F7F8FA] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="block text-[12px] text-[#68687B]">Meeting ID</span>
-              <span className="tabular-nums text-[15px] font-semibold text-[#131619]">
-                {formatMeetingCode(meeting.meeting_code)}
-              </span>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => copyValue(meeting.meeting_code, "id")}
-            >
-              {copiedKey === "id" ? (
-                <Check className="h-3.5 w-3.5 text-[#23B559]" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copiedKey === "id" ? "Copied" : "Copy ID"}
-            </Button>
+        {isTerminal ? (
+          <div className="rounded-[10px] border border-[#E5E7EB] bg-[#F7F8FA] p-4 text-[13px] text-[#68687B]">
+            This meeting has <span className="font-medium text-[#131619]">{meeting.status}</span>.
+            Invitation links and join actions are disabled for terminal meetings.
           </div>
+        ) : (
+          <div className="rounded-[10px] border border-[#E5E7EB] bg-[#F7F8FA] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="block text-[12px] text-[#68687B]">Meeting ID</span>
+                <span className="tabular-nums text-[15px] font-semibold text-[#131619]">
+                  {formatMeetingCode(meeting.meeting_code)}
+                </span>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => copyValue(meeting.meeting_code, "id")}
+              >
+                {copiedKey === "id" ? (
+                  <Check className="h-3.5 w-3.5 text-[#23B559]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedKey === "id" ? "Copied" : "Copy ID"}
+              </Button>
+            </div>
 
-          <div className="border-t border-[#E5E7EB] pt-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <span className="block text-[12px] text-[#68687B]">Invitation Link</span>
-              <span className="block truncate text-[13px] text-[#0E71EB]">{inviteUrl}</span>
+            <div className="border-t border-[#E5E7EB] pt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <span className="block text-[12px] text-[#68687B]">Invitation Link</span>
+                <span className="block truncate text-[13px] text-[#0E71EB]">{inviteUrl}</span>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => copyValue(inviteUrl, "invite")}
+              >
+                {copiedKey === "invite" ? (
+                  <Check className="h-3.5 w-3.5 text-[#23B559]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedKey === "invite" ? "Copied" : "Copy Invitation"}
+              </Button>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => copyValue(inviteUrl, "invite")}
-            >
-              {copiedKey === "invite" ? (
-                <Check className="h-3.5 w-3.5 text-[#23B559]" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copiedKey === "invite" ? "Copied" : "Copy Invitation"}
-            </Button>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

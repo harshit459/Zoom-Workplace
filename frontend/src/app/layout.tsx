@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VeloMeet Workplace",
+  title: "Zoom Workplace",
   description: "Video conferencing, scheduled meetings, and instant collaboration.",
 };
 
@@ -13,7 +13,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-white text-[#131619] antialiased">
+      <body className="min-h-screen bg-white font-sans text-[#131619] antialiased">
         {children}
       </body>
     </html>

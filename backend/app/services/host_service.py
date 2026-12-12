@@ -9,7 +9,11 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models.meeting import Meeting, utc_now
 from app.models.participant import Participant
-from app.schemas.meeting import ParticipantPublic
+from app.schemas.meeting import (
+    MeetingSettingsResponse,
+    ParticipantPublic,
+    UpdateMeetingSettingsRequest,
+)
 from app.services.errors import ApiError
 from app.services.meeting_service import (
     evaluate_meeting_lifecycle,
@@ -203,3 +207,112 @@ def end_active_meeting(
     meeting.updated_at = now
     db.commit()
     return now
+
+
+def update_meeting_settings(
+    db: Session,
+    meeting: Meeting,
+    payload: UpdateMeetingSettingsRequest,
+) -> MeetingSettingsResponse:
+    """Update host-configured security and participant permission policies."""
+    now = utc_now()
+    for field in (
+        "is_locked",
+        "waiting_room_enabled",
+        "chat_permission",
+        "allow_screen_share",
+        "allow_reactions",
+        "allow_unmute",
+        "allow_video",
+        "allow_rename",
+    ):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(meeting, field, value)
+
+    meeting.last_activity_at = now
+    meeting.updated_at = now
+    db.commit()
+    db.refresh(meeting)
+    return MeetingSettingsResponse.model_validate(meeting)
+
+
+def admit_waiting_participant(
+    db: Session,
+    meeting: Meeting,
+    participant_id: str,
+) -> ParticipantPublic:
+    """Admit a participant from the waiting room into the active meeting."""
+    target = db.scalar(
+        select(Participant).where(
+            Participant.meeting_id == meeting.id,
+            Participant.id == participant_id,
+            Participant.status == "waiting",
+        )
+    )
+    if not target:
+        raise ApiError(
+            404,
+            "PARTICIPANT_NOT_FOUND",
+            "Waiting participant not found in this meeting.",
+        )
+
+    now = utc_now()
+    target.status = "joined"
+    target.joined_at = now
+    target.last_seen_at = now
+    meeting.last_activity_at = now
+    meeting.updated_at = now
+    db.commit()
+    db.refresh(target)
+    return ParticipantPublic.model_validate(target)
+
+
+def lower_participant_hand(
+    db: Session,
+    meeting: Meeting,
+    participant_id: str,
+) -> ParticipantPublic:
+    """Lower a joined participant's raised hand (host-only)."""
+    target = db.scalar(
+        select(Participant).where(
+            Participant.meeting_id == meeting.id,
+            Participant.id == participant_id,
+            Participant.status == "joined",
+        )
+    )
+    if not target:
+        raise ApiError(404, "PARTICIPANT_NOT_FOUND", "Active participant not found in this meeting.")
+
+    now = utc_now()
+    target.hand_raised = False
+    target.last_seen_at = now
+    meeting.last_activity_at = now
+    meeting.updated_at = now
+    db.commit()
+    db.refresh(target)
+    return ParticipantPublic.model_validate(target)
+
+
+def lower_all_hands(
+    db: Session,
+    meeting: Meeting,
+) -> list[ParticipantPublic]:
+    """Lower all raised hands in the meeting (host-only)."""
+    now = utc_now()
+    targets = db.scalars(
+        select(Participant).where(
+            Participant.meeting_id == meeting.id,
+            Participant.status == "joined",
+            Participant.hand_raised.is_(True),
+        )
+    ).all()
+    for p in targets:
+        p.hand_raised = False
+        p.last_seen_at = now
+    meeting.last_activity_at = now
+    meeting.updated_at = now
+    db.commit()
+    for p in targets:
+        db.refresh(p)
+    return [ParticipantPublic.model_validate(p) for p in targets]

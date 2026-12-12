@@ -10,20 +10,27 @@ from app.database import get_db
 from app.realtime.room_manager import RoomManager
 from app.schemas.meeting import (
     CancelMeetingResponse,
+    ChatMessagePublic,
     CreateInstantMeetingRequest,
     CreateMeetingResponse,
     JoinMeetingRequest,
     JoinMeetingResponse,
     MeetingListResponse,
     MeetingLookupResponse,
+    MeetingSettingsResponse,
     ParticipantPublic,
     ScheduleMeetingRequest,
+    UpdateMeetingSettingsRequest,
 )
-from app.services import host_service, meeting_service
+from app.services import chat_service, host_service, meeting_service
+from app.services.errors import ApiError
 from app.services.livekit_service import (
+    build_livekit_join_info,
     delete_livekit_room,
+    livekit_identity,
     mute_livekit_participant_audio,
     remove_livekit_participant,
+    sync_meeting_media_permissions,
 )
 from app.services.meeting_service import normalize_meeting_code
 
@@ -117,6 +124,20 @@ def cancel_meeting(
 ) -> CancelMeetingResponse:
     """Cancel a scheduled meeting (host-only via X-Host-Secret)."""
     return meeting_service.cancel_scheduled_meeting(db, meeting_code, x_host_secret, settings)
+
+
+@router.delete("/{meeting_code}/history")
+def delete_ended_meeting(
+    meeting_code: str,
+    x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
+    x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, str]:
+    """Permanently delete an ended, expired, or cancelled meeting from history."""
+    return meeting_service.delete_terminal_meeting(
+        db, meeting_code, x_host_secret, x_workspace_key, settings
+    )
 
 
 def _get_room_manager(request: Request) -> RoomManager:
@@ -243,3 +264,226 @@ async def end_meeting(
     await room_manager.close_room(normalized_code, code=4010, reason="Meeting ended")
     await delete_livekit_room(settings, normalized_code)
     return {"status": "ended", "ended_at": ended_at_iso}
+
+
+@router.patch("/{meeting_code}/settings", response_model=MeetingSettingsResponse)
+async def update_meeting_settings(
+    meeting_code: str,
+    payload: UpdateMeetingSettingsRequest,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    room_manager: RoomManager = Depends(_get_room_manager),
+) -> MeetingSettingsResponse:
+    """Update room security and participant permission policies (host-only)."""
+    from sqlalchemy import select
+    from app.models.participant import Participant
+
+    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    updated = host_service.update_meeting_settings(db, ctx.meeting, payload)
+    normalized_code = normalize_meeting_code(meeting_code)
+    await room_manager.broadcast(
+        normalized_code,
+        "meeting_settings_updated",
+        {"settings": updated.model_dump(mode="json")},
+    )
+
+    media_policy_changed = (
+        payload.allow_unmute is not None
+        or payload.allow_video is not None
+        or payload.allow_screen_share is not None
+    )
+    if media_policy_changed:
+        joined = db.scalars(
+            select(Participant).where(
+                Participant.meeting_id == ctx.meeting.id,
+                Participant.status == "joined",
+            )
+        ).all()
+        host_ids = {p.id for p in joined if p.is_host}
+        db_changed = False
+        updated_guests: list[ParticipantPublic] = []
+        for p in joined:
+            if p.is_host:
+                continue
+            changed = False
+            if payload.allow_unmute is False and not p.is_muted:
+                p.is_muted = True
+                changed = True
+            if payload.allow_video is False and p.is_video_on:
+                p.is_video_on = False
+                changed = True
+            if changed:
+                db_changed = True
+                updated_guests.append(ParticipantPublic.model_validate(p))
+        if db_changed:
+            db.commit()
+            for gp in updated_guests:
+                await room_manager.broadcast(
+                    normalized_code,
+                    "participant_updated",
+                    {"participant": gp.model_dump(mode="json")},
+                )
+
+        await sync_meeting_media_permissions(
+            settings,
+            normalized_code,
+            host_ids,
+            allow_unmute=updated.allow_unmute,
+            allow_video=updated.allow_video,
+            allow_screen_share=updated.allow_screen_share,
+        )
+    return updated
+
+
+@router.post(
+    "/{meeting_code}/participants/{participant_id}/admit",
+    response_model=ParticipantPublic,
+)
+async def admit_participant(
+    meeting_code: str,
+    participant_id: str,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    room_manager: RoomManager = Depends(_get_room_manager),
+) -> ParticipantPublic:
+    """Admit a participant from the waiting room into the active meeting (host-only)."""
+    from sqlalchemy import select
+    from app.models.participant import Participant
+
+    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    admitted = host_service.admit_waiting_participant(db, ctx.meeting, participant_id)
+    normalized_code = normalize_meeting_code(meeting_code)
+
+    p_row = db.scalar(select(Participant).where(Participant.id == admitted.id))
+    generation = p_row.session_generation if p_row else 1
+    lk_info = build_livekit_join_info(
+        settings=settings,
+        meeting_code=normalized_code,
+        identity=livekit_identity(admitted.id, generation),
+        display_name=admitted.display_name,
+        is_host=admitted.is_host,
+        allow_unmute=ctx.meeting.allow_unmute,
+        allow_video=ctx.meeting.allow_video,
+        allow_screen_share=ctx.meeting.allow_screen_share,
+    )
+
+    active_participants = db.scalars(
+        select(Participant)
+        .where(Participant.meeting_id == ctx.meeting.id, Participant.status == "joined")
+        .order_by(Participant.joined_at.asc())
+    ).all()
+
+    await room_manager.send_to_participant(
+        normalized_code,
+        admitted.id,
+        "admitted",
+        {
+            "participant": admitted.model_dump(mode="json"),
+            "livekit": lk_info.model_dump(mode="json"),
+            "participants": [
+                ParticipantPublic.model_validate(p).model_dump(mode="json")
+                for p in active_participants
+            ],
+        },
+    )
+    await room_manager.broadcast(
+        normalized_code,
+        "participant_joined",
+        {"participant": admitted.model_dump(mode="json")},
+        exclude_participant_id=admitted.id,
+    )
+    return admitted
+
+
+@router.post(
+    "/{meeting_code}/participants/{participant_id}/lower-hand",
+    response_model=ParticipantPublic,
+)
+async def lower_participant_hand(
+    meeting_code: str,
+    participant_id: str,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    room_manager: RoomManager = Depends(_get_room_manager),
+) -> ParticipantPublic:
+    """Lower a participant's raised hand (host-only)."""
+    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    updated = host_service.lower_participant_hand(db, ctx.meeting, participant_id)
+    normalized_code = normalize_meeting_code(meeting_code)
+    await room_manager.broadcast(
+        normalized_code,
+        "hand_state_updated",
+        {"participant_id": updated.id, "hand_raised": False},
+    )
+    return updated
+
+
+@router.post("/{meeting_code}/lower-all-hands")
+async def lower_all_hands(
+    meeting_code: str,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    room_manager: RoomManager = Depends(_get_room_manager),
+) -> dict[str, int]:
+    """Lower all raised hands in the meeting (host-only)."""
+    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    updated_list = host_service.lower_all_hands(db, ctx.meeting)
+    normalized_code = normalize_meeting_code(meeting_code)
+    for item in updated_list:
+        await room_manager.broadcast(
+            normalized_code,
+            "hand_state_updated",
+            {"participant_id": item.id, "hand_raised": False},
+        )
+    return {"lowered_count": len(updated_list)}
+
+
+@router.get("/{meeting_code}/chat", response_model=list[ChatMessagePublic])
+def get_chat_history(
+    meeting_code: str,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> list[ChatMessagePublic]:
+    """Retrieve authorized public and private chat history for the authenticated participant."""
+    from sqlalchemy import select
+    from app.models.meeting import Meeting
+    from app.models.participant import Participant
+
+    token = None
+    if authorization:
+        parts = authorization.strip().split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+            token = parts[1].strip()
+    if not token:
+        raise ApiError(401, "UNAUTHORIZED", "Participant Bearer token is required.")
+
+    normalized_code = normalize_meeting_code(meeting_code)
+    meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
+    if not meeting:
+        raise ApiError(404, "MEETING_NOT_FOUND", "No meeting exists with the provided ID.")
+    if meeting_service.evaluate_meeting_lifecycle(db, meeting):
+        db.commit()
+    if meeting.status in ("ended", "expired", "cancelled"):
+        raise ApiError(410, f"MEETING_{meeting.status.upper()}", f"This meeting is {meeting.status}.")
+
+    token_hash = meeting_service.hash_secret(token, pepper=settings.host_auth_pepper)
+    participant = db.scalar(
+        select(Participant).where(
+            Participant.meeting_id == meeting.id,
+            Participant.participant_token_hash == token_hash,
+            Participant.status == "joined",
+        )
+    )
+    if not participant:
+        raise ApiError(403, "FORBIDDEN_CHAT", "Active participant session required.")
+
+    return chat_service.list_authorized_chat_history(db, meeting.id, participant.id)

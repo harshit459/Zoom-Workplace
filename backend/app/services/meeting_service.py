@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.models.chat_message import ChatMessage
 from app.models.meeting import Meeting, utc_now
 from app.models.participant import Participant
 from app.schemas.meeting import (
@@ -129,6 +130,14 @@ def _to_meeting_summary(db: Session, meeting: Meeting, settings: Settings) -> Me
         last_activity_at=meeting.last_activity_at,
         created_at=meeting.created_at,
         participant_count=_joined_participant_count(db, meeting.id),
+        is_locked=bool(meeting.is_locked),
+        waiting_room_enabled=bool(meeting.waiting_room_enabled),
+        chat_permission=meeting.chat_permission,  # type: ignore[arg-type]
+        allow_screen_share=bool(meeting.allow_screen_share),
+        allow_reactions=bool(meeting.allow_reactions),
+        allow_unmute=bool(meeting.allow_unmute),
+        allow_video=bool(meeting.allow_video),
+        allow_rename=bool(meeting.allow_rename),
     )
 
 
@@ -289,6 +298,12 @@ def schedule_meeting(
             owner_workspace_hash=workspace_hash,
             scheduled_start_at=start_utc,
             duration_minutes=payload.duration_minutes,
+            waiting_room_enabled=payload.waiting_room_enabled,
+            allow_unmute=payload.allow_unmute,
+            allow_video=payload.allow_video,
+            allow_screen_share=payload.allow_screen_share,
+            allow_rename=payload.allow_rename,
+            chat_permission=payload.chat_permission,
             started_at=None,
             ended_at=None,
             last_activity_at=now,
@@ -434,7 +449,7 @@ def _match_replay(
 ) -> tuple[str, str] | None:
     """Return the exact (rejoin_token, participant_token) of the join that produced the current
     generation, if this request is an identical retry within the replay window. Read-only."""
-    if participant.status != "joined" or not participant.join_replay_hash:
+    if participant.status not in ("joined", "waiting") or not participant.join_replay_hash:
         return None
     issued = as_utc(participant.session_issued_at)
     if issued is None or now - issued > timedelta(seconds=max(0, settings.join_replay_window_seconds)):
@@ -491,6 +506,17 @@ def _build_join_response(
     participant_token: str,
     settings: Settings,
 ) -> JoinMeetingResponse:
+    if participant.status == "waiting":
+        return JoinMeetingResponse(
+            meeting=_to_meeting_summary(db, meeting, settings),
+            participant=ParticipantPublic.model_validate(participant),
+            participant_status="waiting",
+            participant_token=participant_token,
+            rejoin_token=rejoin_token,
+            livekit=LiveKitJoinInfo(enabled=False, url=None, token=None),
+            participants=[ParticipantPublic.model_validate(participant)],
+        )
+
     active_participants = db.scalars(
         select(Participant)
         .where(Participant.meeting_id == meeting.id, Participant.status == "joined")
@@ -502,10 +528,14 @@ def _build_join_response(
         identity=livekit_identity(participant.id, participant.session_generation),
         display_name=participant.display_name,
         is_host=participant.is_host,
+        allow_unmute=meeting.allow_unmute,
+        allow_video=meeting.allow_video,
+        allow_screen_share=meeting.allow_screen_share,
     )
     return JoinMeetingResponse(
         meeting=_to_meeting_summary(db, meeting, settings),
         participant=ParticipantPublic.model_validate(participant),
+        participant_status="joined",
         participant_token=participant_token,
         rejoin_token=rejoin_token,
         livekit=livekit_info,
@@ -646,8 +676,16 @@ def join_meeting(
                     display_name=payload.display_name,
                     is_host=existing.is_host or host_secret_valid,
                     status="joined",
-                    is_muted=payload.initial_muted,
-                    is_video_on=payload.initial_video_on,
+                    is_muted=(
+                        True
+                        if (not meeting.allow_unmute and not (existing.is_host or host_secret_valid))
+                        else payload.initial_muted
+                    ),
+                    is_video_on=(
+                        False
+                        if (not meeting.allow_video and not (existing.is_host or host_secret_valid))
+                        else payload.initial_video_on
+                    ),
                     left_at=None,
                     disconnected_at=now,
                     last_seen_at=now,
@@ -676,6 +714,17 @@ def join_meeting(
             "initial_join_secret is required to create a new participant session.",
         )
 
+    if meeting.is_locked and not host_secret_valid:
+        raise ApiError(
+            403,
+            "MEETING_LOCKED",
+            "This meeting has been locked by the host.",
+        )
+
+    initial_status = "waiting" if (meeting.waiting_room_enabled and not host_secret_valid) else "joined"
+    effective_muted = True if (not meeting.allow_unmute and not host_secret_valid) else payload.initial_muted
+    effective_video = False if (not meeting.allow_video and not host_secret_valid) else payload.initial_video_on
+
     participant_id = str(uuid.uuid4())
     rejoin_token, participant_token = derive_join_credentials(
         secret, participant_id, 1, "initial", payload.initial_join_secret, attempt_id
@@ -695,9 +744,9 @@ def join_meeting(
         disconnected_at=now,
         device_key_hash=device_hash,
         is_host=host_secret_valid,
-        status="joined",
-        is_muted=payload.initial_muted,
-        is_video_on=payload.initial_video_on,
+        status=initial_status,
+        is_muted=effective_muted,
+        is_video_on=effective_video,
         joined_at=now,
         left_at=None,
         last_seen_at=now,
@@ -750,3 +799,55 @@ def cancel_scheduled_meeting(
     meeting.updated_at = now
     db.commit()
     return CancelMeetingResponse(status="cancelled")
+
+
+def delete_terminal_meeting(
+    db: Session,
+    meeting_code: str,
+    host_secret: str | None,
+    workspace_key: str | None,
+    settings: Settings,
+) -> dict[str, str]:
+    """Permanently delete an ended, expired, or cancelled meeting from history.
+
+    Authorized when either X-Host-Secret matches meeting.host_secret_hash OR
+    X-Workspace-Key matches meeting.owner_workspace_hash.
+    """
+    normalized_code = normalize_meeting_code(meeting_code)
+    meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
+    if not meeting:
+        raise ApiError(404, "MEETING_NOT_FOUND", "No meeting exists with the provided ID.")
+
+    has_host_auth = verify_secret(
+        host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper
+    )
+    has_workspace_auth = False
+    if meeting.owner_workspace_hash and workspace_key:
+        ws_hash = hash_secret(workspace_key.strip(), pepper=settings.host_auth_pepper)
+        has_workspace_auth = ws_hash == meeting.owner_workspace_hash
+
+    if not has_host_auth and not has_workspace_auth:
+        raise ApiError(
+            403,
+            "FORBIDDEN_HOST_ACTION",
+            "Valid workspace or host credentials are required to delete this meeting.",
+        )
+
+    if evaluate_meeting_lifecycle(db, meeting):
+        db.commit()
+
+    if meeting.status not in ("ended", "expired", "cancelled"):
+        raise ApiError(
+            409,
+            "INVALID_STATE_TRANSITION",
+            f"Only ended, expired, or cancelled meetings can be deleted (current status: '{meeting.status}').",
+        )
+
+    # Explicitly remove dependent rows before deleting the meeting
+    for msg in db.scalars(select(ChatMessage).where(ChatMessage.meeting_id == meeting.id)).all():
+        db.delete(msg)
+    for participant in db.scalars(select(Participant).where(Participant.meeting_id == meeting.id)).all():
+        db.delete(participant)
+    db.delete(meeting)
+    db.commit()
+    return {"status": "deleted"}

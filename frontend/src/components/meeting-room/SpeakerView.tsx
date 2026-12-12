@@ -9,6 +9,12 @@ import { VideoGrid } from "@/components/meeting-room/VideoGrid";
 interface SpeakerViewProps {
   participants: ParticipantPublic[];
   selfId: string;
+  showSelfView?: boolean;
+  mirrorSelf?: boolean;
+  hideNonVideo?: boolean;
+  pinnedParticipantId?: string | null;
+  raisedHandIds?: Set<string>;
+  onTogglePin?: (participantId: string) => void;
   activeSpeakerIds: Set<string>;
   videoTracksByIdentity: Map<string, Track>;
   screenShare: ScreenShareInfo | null;
@@ -17,15 +23,41 @@ interface SpeakerViewProps {
 export function SpeakerView({
   participants,
   selfId,
+  showSelfView = true,
+  mirrorSelf = true,
+  hideNonVideo = false,
+  pinnedParticipantId = null,
+  raisedHandIds,
+  onTogglePin,
   activeSpeakerIds,
   videoTracksByIdentity,
   screenShare,
 }: SpeakerViewProps) {
-  if (screenShare || participants.length <= 1) {
+  const afterSelfFilter =
+    showSelfView || participants.length <= 1
+      ? participants
+      : participants.filter((p) => p.id !== selfId);
+  const videoOnly = hideNonVideo ? afterSelfFilter.filter((p) => p.is_video_on) : afterSelfFilter;
+  const unsortedDisplayed = videoOnly.length > 0 ? videoOnly : afterSelfFilter;
+  const displayed =
+    raisedHandIds && raisedHandIds.size > 0
+      ? [
+          ...unsortedDisplayed.filter((p) => raisedHandIds.has(p.id)),
+          ...unsortedDisplayed.filter((p) => !raisedHandIds.has(p.id)),
+        ]
+      : unsortedDisplayed;
+
+  if (screenShare || displayed.length <= 1) {
     return (
       <VideoGrid
-        participants={participants}
+        participants={displayed}
         selfId={selfId}
+        showSelfView={showSelfView}
+        mirrorSelf={mirrorSelf}
+        hideNonVideo={hideNonVideo}
+        raisedHandIds={raisedHandIds}
+        pinnedParticipantId={pinnedParticipantId}
+        onTogglePin={onTogglePin}
         activeSpeakerIds={activeSpeakerIds}
         videoTracksByIdentity={videoTracksByIdentity}
         screenShare={screenShare}
@@ -33,40 +65,54 @@ export function SpeakerView({
     );
   }
 
-  // Pick active speaker (preferring non-self if another participant is speaking)
-  const activeOther = participants.find(
+  // Pinned participant takes priority over active speaker
+  const pinnedTarget = pinnedParticipantId
+    ? displayed.find((p) => p.id === pinnedParticipantId)
+    : undefined;
+  const activeOther = displayed.find(
     (p) => p.id !== selfId && activeSpeakerIds.has(p.id)
   );
-  const activeAny = participants.find((p) => activeSpeakerIds.has(p.id));
-  const fallbackOther = participants.find((p) => p.id !== selfId);
-  const primary = activeOther ?? activeAny ?? fallbackOther ?? participants[0];
-  const others = participants.filter((p) => p.id !== primary.id);
+  const activeAny = displayed.find((p) => activeSpeakerIds.has(p.id));
+  const fallbackOther = displayed.find((p) => p.id !== selfId);
+  const primary = pinnedTarget ?? activeOther ?? activeAny ?? fallbackOther ?? displayed[0];
+  const others = displayed.filter((p) => p.id !== primary.id);
 
   return (
     <div className="flex h-full w-full flex-col gap-3 p-3 sm:p-4">
       {others.length > 0 && (
-        <div className="flex h-[116px] shrink-0 justify-center gap-2.5 overflow-x-auto pb-1">
+        <div className="flex h-[112px] shrink-0 justify-center gap-2.5 overflow-x-auto pb-1">
           {others.map((p) => (
-            <div key={p.id} className="h-full w-[180px] shrink-0">
+            <div key={p.id} className="h-full w-[196px] shrink-0">
               <ParticipantTile
                 participant={p}
                 isSelf={p.id === selfId}
                 isActiveSpeaker={activeSpeakerIds.has(p.id)}
                 videoTrack={videoTracksByIdentity.get(p.id)}
                 compact
+                mirrorSelf={mirrorSelf}
+                isPinned={pinnedParticipantId === p.id}
+                isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+                onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
               />
             </div>
           ))}
         </div>
       )}
 
-      <div className="min-h-0 flex-1">
-        <ParticipantTile
-          participant={primary}
-          isSelf={primary.id === selfId}
-          isActiveSpeaker={activeSpeakerIds.has(primary.id)}
-          videoTrack={videoTracksByIdentity.get(primary.id)}
-        />
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <div className="aspect-video h-full max-h-full w-auto max-w-full">
+          <ParticipantTile
+            participant={primary}
+            isSelf={primary.id === selfId}
+            isActiveSpeaker={activeSpeakerIds.has(primary.id)}
+            videoTrack={videoTracksByIdentity.get(primary.id)}
+            mirrorSelf={mirrorSelf}
+            isPinned={pinnedParticipantId === primary.id}
+            isHandRaised={Boolean(raisedHandIds?.has(primary.id))}
+            fit="cover"
+            onTogglePin={onTogglePin ? () => onTogglePin(primary.id) : undefined}
+          />
+        </div>
       </div>
     </div>
   );

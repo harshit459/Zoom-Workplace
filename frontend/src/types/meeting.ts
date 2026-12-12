@@ -2,6 +2,7 @@
 
 export type MeetingType = "instant" | "scheduled";
 export type MeetingStatus = "scheduled" | "active" | "ended" | "expired" | "cancelled";
+export type ChatPermission = "no_one" | "host_only" | "everyone" | "everyone_and_direct";
 
 export interface MeetingSummary {
   id: string;
@@ -20,6 +21,14 @@ export interface MeetingSummary {
   last_activity_at: string;
   created_at: string;
   participant_count: number;
+  is_locked?: boolean;
+  waiting_room_enabled?: boolean;
+  chat_permission?: ChatPermission;
+  allow_screen_share?: boolean;
+  allow_reactions?: boolean;
+  allow_unmute?: boolean;
+  allow_video?: boolean;
+  allow_rename?: boolean;
 }
 
 export interface CreateInstantMeetingRequest {
@@ -33,6 +42,12 @@ export interface ScheduleMeetingRequest {
   host_display_name: string;
   scheduled_start_at: string;
   duration_minutes: number;
+  waiting_room_enabled?: boolean;
+  allow_unmute?: boolean;
+  allow_video?: boolean;
+  allow_screen_share?: boolean;
+  allow_rename?: boolean;
+  chat_permission?: ChatPermission;
 }
 
 export interface CreateMeetingResponse {
@@ -91,11 +106,37 @@ export interface LiveKitJoinInfo {
 export interface JoinMeetingResponse {
   meeting: MeetingSummary;
   participant: ParticipantPublic;
+  participant_status?: "waiting" | "joined";
   participant_token: string;
   /** Present only when the server minted a new rejoin credential; null means keep the current one. */
   rejoin_token: string;
   livekit: LiveKitJoinInfo;
   participants: ParticipantPublic[];
+}
+
+export interface MeetingSettingsResponse {
+  is_locked: boolean;
+  waiting_room_enabled: boolean;
+  chat_permission: ChatPermission;
+  allow_screen_share: boolean;
+  allow_reactions: boolean;
+  allow_unmute: boolean;
+  allow_video: boolean;
+  allow_rename: boolean;
+}
+
+export type UpdateMeetingSettingsRequest = Partial<MeetingSettingsResponse>;
+
+export interface ChatMessagePublic {
+  id: string;
+  meeting_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_is_host: boolean;
+  recipient_id: string | null;
+  recipient_name: string | null;
+  content: string;
+  created_at: string;
 }
 
 export interface CancelMeetingResponse {
@@ -125,7 +166,29 @@ export type MeetingTerminalReason = "left" | "removed" | "ended" | "unauthorized
 export type ServerWsEvent =
   | {
       type: "room_state";
-      payload: { meeting: MeetingSummary; participants: ParticipantPublic[] };
+      payload: {
+        meeting: MeetingSummary;
+        participants: ParticipantPublic[];
+        raised_hand_ids?: string[];
+        chat_history?: ChatMessagePublic[];
+        waiting_participants?: ParticipantPublic[];
+      };
+    }
+  | {
+      type: "waiting_room";
+      payload: { meeting: MeetingSummary };
+    }
+  | {
+      type: "participant_waiting";
+      payload: { participant: ParticipantPublic };
+    }
+  | {
+      type: "admitted";
+      payload: {
+        participant: ParticipantPublic;
+        livekit: LiveKitJoinInfo;
+        participants: ParticipantPublic[];
+      };
     }
   | {
       type: "participant_joined";
@@ -156,6 +219,26 @@ export type ServerWsEvent =
       payload: { ended_at: string };
     }
   | {
+      type: "chat_message";
+      payload: { message: ChatMessagePublic };
+    }
+  | {
+      type: "reaction";
+      payload: { id: string; sender_id: string; sender_name: string; emoji: string };
+    }
+  | {
+      type: "hand_state_updated";
+      payload: { participant_id: string; hand_raised: boolean };
+    }
+  | {
+      type: "meeting_settings_updated";
+      payload: { settings: MeetingSettingsResponse };
+    }
+  | {
+      type: "error";
+      payload: { code: string; message: string };
+    }
+  | {
       type: "pong";
       payload: Record<string, never>;
     };
@@ -164,4 +247,7 @@ export type ClientWsEvent =
   | { type: "auth"; payload: { token: string; client_session_id?: string } }
   | { type: "ping"; payload: Record<string, never> }
   | { type: "media_state_update"; payload: { is_muted: boolean; is_video_on: boolean } }
+  | { type: "chat_message"; payload: { recipient_id: string | null; content: string } }
+  | { type: "reaction"; payload: { emoji: string } }
+  | { type: "raise_hand"; payload: { raised: boolean } }
   | { type: "leave_meeting"; payload: Record<string, never> };

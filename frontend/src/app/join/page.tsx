@@ -65,8 +65,8 @@ export default function JoinPage() {
 
           <p className="text-[13px] leading-snug text-[#68687B]">
             By clicking &quot;Join&quot;, you agree to our{" "}
-            <span className="text-[#0E71EB]">Terms of Service</span> and{" "}
-            <span className="text-[#0E71EB]">Privacy Statement</span>.
+            <span className="text-[#0E71EB] hover:underline cursor-pointer">Terms of Service</span> and{" "}
+            <span className="text-[#0E71EB] hover:underline cursor-pointer">Privacy Statement</span>.
           </p>
 
           {error && (

@@ -3,12 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ConnectionState,
+  LocalVideoTrack,
   Participant,
   Room,
   RoomEvent,
   Track,
 } from "livekit-client";
 import type { LiveKitJoinInfo } from "@/types/meeting";
+import {
+  createCanvasVideoProcessor,
+  isVideoEffectsSupported,
+  type VideoEffectConfig,
+} from "@/lib/videoEffects";
 
 export interface ScreenShareInfo {
   participantIdentity: string;
@@ -87,6 +93,7 @@ interface UseLiveKitRoomOptions {
   initialMuted: boolean;
   initialVideoOn: boolean;
   onMediaError?: (message: string) => void;
+  onDataReceived?: (payload: unknown, senderIdentity?: string) => void;
 }
 
 export function useLiveKitRoom({
@@ -94,10 +101,13 @@ export function useLiveKitRoom({
   initialMuted,
   initialVideoOn,
   onMediaError,
+  onDataReceived,
 }: UseLiveKitRoomOptions) {
   const roomRef = useRef<Room | null>(null);
   const onMediaErrorRef = useRef(onMediaError);
   onMediaErrorRef.current = onMediaError;
+  const onDataReceivedRef = useRef(onDataReceived);
+  onDataReceivedRef.current = onDataReceived;
 
   const livekitEnabled = Boolean(livekit?.enabled);
   const livekitUrl = livekit?.url ?? null;
@@ -118,9 +128,12 @@ export function useLiveKitRoom({
   const [isScreenSharing, setIsScreenSharing] = useState(false);
 
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [speakerDevices, setSpeakerDevices] = useState<MediaDeviceInfo[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string>("");
+  const [selectedSpeakerDeviceId, setSelectedSpeakerDeviceId] = useState<string>("");
   const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState<string>("");
+  const [videoEffect, setVideoEffect] = useState<VideoEffectConfig>({ mode: "none" });
 
   const isMediaReady = Boolean(
     livekitEnabled && connectionState === ConnectionState.Connected && roomRef.current
@@ -139,6 +152,7 @@ export function useLiveKitRoom({
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       setAudioDevices(devices.filter((d) => d.kind === "audioinput"));
+      setSpeakerDevices(devices.filter((d) => d.kind === "audiooutput"));
       setVideoDevices(devices.filter((d) => d.kind === "videoinput"));
     } catch {
       // Ignore device enumeration failures
@@ -185,6 +199,19 @@ export function useLiveKitRoom({
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         if (!cancelled) {
           setActiveSpeakerIds(new Set(speakers.map((s) => participantIdFromIdentity(s.identity))));
+        }
+      })
+      .on(RoomEvent.DataReceived, (data, participant) => {
+        if (cancelled) return;
+        try {
+          const decoded = new TextDecoder().decode(data);
+          const parsed: unknown = JSON.parse(decoded);
+          onDataReceivedRef.current?.(
+            parsed,
+            participant ? participantIdFromIdentity(participant.identity) : undefined
+          );
+        } catch {
+          // Ignore malformed data packets
         }
       })
       .on(RoomEvent.Disconnected, () => {
@@ -317,6 +344,25 @@ export function useLiveKitRoom({
     [connectionState]
   );
 
+  const switchSpeakerDevice = useCallback(
+    async (deviceId: string): Promise<boolean> => {
+      setSelectedSpeakerDeviceId(deviceId);
+      const room = roomRef.current;
+      if (!room || connectionState !== ConnectionState.Connected) return false;
+      try {
+        await room.switchActiveDevice("audiooutput", deviceId);
+        setMediaError(null);
+        return true;
+      } catch {
+        const msg = "Speaker selection is not supported in this browser.";
+        setMediaError(msg);
+        onMediaErrorRef.current?.(msg);
+        return false;
+      }
+    },
+    [connectionState]
+  );
+
   const switchVideoDevice = useCallback(
     async (deviceId: string): Promise<boolean> => {
       setSelectedVideoDeviceId(deviceId);
@@ -353,6 +399,61 @@ export function useLiveKitRoom({
     }
   }, [livekitEnabled, connectionState, isScreenSharing, refreshTracks]);
 
+  const applyVideoEffect = useCallback(
+    async (config: VideoEffectConfig): Promise<boolean> => {
+      setVideoEffect(config);
+      if (!livekitEnabled) return true;
+      const room = roomRef.current;
+      if (!room || connectionState !== ConnectionState.Connected) {
+        return false;
+      }
+      const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+      const camTrack = camPub?.track;
+      if (!(camTrack instanceof LocalVideoTrack)) {
+        return true;
+      }
+      try {
+        if (config.mode === "none") {
+          await camTrack.stopProcessor();
+          return true;
+        }
+        if (!isVideoEffectsSupported()) {
+          const msg = "Video background effects are not supported in this browser.";
+          setMediaError(msg);
+          onMediaErrorRef.current?.(msg);
+          setVideoEffect({ mode: "none" });
+          return false;
+        }
+        const processor = createCanvasVideoProcessor(config);
+        await camTrack.setProcessor(processor);
+        return true;
+      } catch {
+        const msg = "Unable to apply video background effect.";
+        setMediaError(msg);
+        onMediaErrorRef.current?.(msg);
+        return false;
+      }
+    },
+    [livekitEnabled, connectionState]
+  );
+
+  const publishRoomData = useCallback(
+    async (payload: unknown): Promise<boolean> => {
+      const room = roomRef.current;
+      if (!room || connectionState !== ConnectionState.Connected) {
+        return false;
+      }
+      try {
+        const encoded = new TextEncoder().encode(JSON.stringify(payload));
+        await room.localParticipant.publishData(encoded, { reliable: true });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [connectionState]
+  );
+
   const startAudio = useCallback(async () => {
     const room = roomRef.current;
     if (room) {
@@ -379,13 +480,19 @@ export function useLiveKitRoom({
       screenShare,
       isScreenSharing,
       audioDevices,
+      speakerDevices,
       videoDevices,
       selectedAudioDeviceId,
+      selectedSpeakerDeviceId,
       selectedVideoDeviceId,
+      videoEffect,
       setMicEnabled,
       setCameraEnabled,
       switchAudioDevice,
+      switchSpeakerDevice,
       switchVideoDevice,
+      applyVideoEffect,
+      publishRoomData,
       toggleScreenShare,
       startAudio,
       disconnectRoom,
@@ -400,13 +507,19 @@ export function useLiveKitRoom({
       screenShare,
       isScreenSharing,
       audioDevices,
+      speakerDevices,
       videoDevices,
       selectedAudioDeviceId,
+      selectedSpeakerDeviceId,
       selectedVideoDeviceId,
+      videoEffect,
       setMicEnabled,
       setCameraEnabled,
       switchAudioDevice,
+      switchSpeakerDevice,
       switchVideoDevice,
+      applyVideoEffect,
+      publishRoomData,
       toggleScreenShare,
       startAudio,
       disconnectRoom,

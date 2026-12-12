@@ -58,27 +58,71 @@ def parse_livekit_identity(identity: str) -> tuple[str, int | None]:
     return base, int(suffix)
 
 
+def _allowed_grant_sources(
+    allow_unmute: bool,
+    allow_video: bool,
+    allow_screen_share: bool,
+) -> list[str]:
+    sources: list[str] = []
+    if allow_unmute:
+        sources.append("microphone")
+    if allow_video:
+        sources.append("camera")
+    if allow_screen_share:
+        sources.extend(["screen_share", "screen_share_audio"])
+    return sources
+
+
+def _allowed_proto_sources(
+    allow_unmute: bool,
+    allow_video: bool,
+    allow_screen_share: bool,
+) -> list[api.TrackSource]:
+    sources: list[api.TrackSource] = []
+    if allow_unmute:
+        sources.append(api.TrackSource.MICROPHONE)
+    if allow_video:
+        sources.append(api.TrackSource.CAMERA)
+    if allow_screen_share:
+        sources.extend([api.TrackSource.SCREEN_SHARE, api.TrackSource.SCREEN_SHARE_AUDIO])
+    return sources
+
+
 def build_livekit_join_info(
     settings: Settings,
     meeting_code: str,
     identity: str,
     display_name: str,
     is_host: bool,  # Kept in signature for audit/logging; never grants room_admin to browser JWTs
+    *,
+    allow_unmute: bool = True,
+    allow_video: bool = True,
+    allow_screen_share: bool = True,
 ) -> LiveKitJoinInfo:
     """Mint a short-lived LiveKit participant JWT when LiveKit credentials are configured.
 
     Browser-issued participant tokens never receive room_admin privileges; host authority is
     enforced strictly by FastAPI using server-side LiveKit API credentials.
+    Non-host tokens reflect current meeting publish-source policies.
     """
     if not settings.livekit_configured:
         return LiveKitJoinInfo(enabled=False, url=None, token=None)
 
+    if is_host:
+        can_publish = True
+        can_publish_sources: list[str] | None = None
+    else:
+        allowed_sources = _allowed_grant_sources(allow_unmute, allow_video, allow_screen_share)
+        can_publish = len(allowed_sources) > 0
+        can_publish_sources = allowed_sources if can_publish else []
+
     grants = api.VideoGrants(
         room_join=True,
         room=meeting_code,
-        can_publish=True,
+        can_publish=can_publish,
         can_subscribe=True,
         can_publish_data=True,
+        can_publish_sources=can_publish_sources,
         can_update_own_metadata=False,
         room_admin=False,
         room_create=False,
@@ -295,6 +339,117 @@ async def mute_livekit_participant_audio(
                 "LiveKit mute failed room=%s participant=%s error=%s", meeting_code, participant_id, _describe(exc)
             )
             return "failed"
+
+
+async def sync_meeting_media_permissions(
+    settings: Settings,
+    meeting_code: str,
+    host_participant_ids: set[str],
+    *,
+    allow_unmute: bool,
+    allow_video: bool,
+    allow_screen_share: bool,
+    client: LiveKitClient | None = None,
+) -> MediaResult:
+    """Enforce allow_unmute, allow_video, and allow_screen_share at the LiveKit SFU layer.
+
+    Updates non-host participants' can_publish_sources via RoomServiceClient.update_participant
+    and mutes any active published tracks whose source is now disallowed.
+    """
+    if not settings.livekit_configured:
+        return "not_configured"
+
+    proto_sources = _allowed_proto_sources(allow_unmute, allow_video, allow_screen_share)
+    permission = api.ParticipantPermission(
+        can_subscribe=True,
+        can_publish=len(proto_sources) > 0,
+        can_publish_data=True,
+        can_publish_sources=proto_sources,
+    )
+
+    async with _client_scope(settings, client) as lk:
+        try:
+            listing = await call_with_retries(
+                lambda: lk.room.list_participants(api.ListParticipantsRequest(room=meeting_code))
+            )
+        except Exception as exc:
+            if is_not_found(exc):
+                return "not_connected"
+            logger.warning(
+                "LiveKit list_participants failed during policy sync room=%s error=%s",
+                meeting_code,
+                _describe(exc),
+            )
+            return "failed"
+
+        updated_any = False
+        failed_any = False
+        for info in listing.participants:
+            participant_id, _gen = parse_livekit_identity(info.identity)
+            if participant_id in host_participant_ids:
+                continue
+            try:
+                await call_with_retries(
+                    lambda identity=info.identity: lk.room.update_participant(
+                        api.UpdateParticipantRequest(
+                            room=meeting_code,
+                            identity=identity,
+                            permission=permission,
+                        )
+                    )
+                )
+                updated_any = True
+            except Exception as exc:
+                if not is_not_found(exc):
+                    failed_any = True
+                    logger.warning(
+                        "LiveKit update_participant failed room=%s identity=%s error=%s",
+                        meeting_code,
+                        info.identity,
+                        _describe(exc),
+                    )
+                    continue
+
+            for track in getattr(info, "tracks", []):
+                sid = getattr(track, "sid", None)
+                source = getattr(track, "source", None)
+                track_type = getattr(track, "type", None)
+                if not sid:
+                    continue
+                should_mute = (
+                    (not allow_unmute and (source == api.TrackSource.MICROPHONE or track_type == 0))
+                    or (not allow_video and source == api.TrackSource.CAMERA)
+                    or (
+                        not allow_screen_share
+                        and source in (api.TrackSource.SCREEN_SHARE, api.TrackSource.SCREEN_SHARE_AUDIO)
+                    )
+                )
+                if should_mute:
+                    try:
+                        await call_with_retries(
+                            lambda identity=info.identity, track_sid=sid: lk.room.mute_published_track(
+                                api.MuteRoomTrackRequest(
+                                    room=meeting_code,
+                                    identity=identity,
+                                    track_sid=track_sid,
+                                    muted=True,
+                                )
+                            )
+                        )
+                    except Exception as exc:
+                        if not is_not_found(exc):
+                            failed_any = True
+                            logger.warning(
+                                "LiveKit policy track mute failed room=%s identity=%s sid=%s error=%s",
+                                meeting_code,
+                                info.identity,
+                                sid,
+                                _describe(exc),
+                            )
+
+        if failed_any:
+            return "failed"
+        return "removed" if updated_any else "not_connected"
 
 
 async def delete_livekit_room(

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Calendar, CalendarPlus, Check, Home, LogIn, Video } from "lucide-react";
+import { Calendar, CalendarDays, CalendarPlus, Check, Home, LogIn, Video } from "lucide-react";
 import { clsx } from "clsx";
 import { getInitials } from "@/lib/formatters";
 import { getStoredDisplayName, setStoredDisplayName } from "@/lib/storage";
@@ -18,6 +18,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Home", icon: Home },
+  { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/meetings", label: "Meetings", icon: Calendar },
   { href: "/schedule", label: "Schedule", icon: CalendarPlus },
   { href: "/join", label: "Join", icon: LogIn },
@@ -71,7 +72,7 @@ export function AppShell({
             <Video className="h-4 w-4" />
           </span>
           <span className="text-[16px] font-semibold tracking-tight text-[#131619]">
-            VeloMeet <span className="font-normal text-[#68687B]">Workplace</span>
+            Zoom <span className="font-normal text-[#68687B]">Workplace</span>
           </span>
         </Link>
 
@@ -125,7 +126,7 @@ export function AppShell({
         </div>
       </header>
 
-      <div className="flex flex-1 pb-[56px] md:pb-0">
+      <div className="flex flex-1 pb-[76px] md:pb-0">
         {/* 68px Desktop Left Navigation Rail */}
         <aside
           aria-label="Main navigation"

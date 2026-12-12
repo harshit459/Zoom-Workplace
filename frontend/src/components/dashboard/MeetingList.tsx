@@ -17,6 +17,7 @@ interface MeetingListProps {
   onRetry: () => void;
   onScheduleClick: () => void;
   onCancelMeeting: (meetingCode: string) => Promise<void>;
+  onDeleteMeeting?: (meetingCode: string) => Promise<void>;
 }
 
 export function MeetingList({
@@ -27,9 +28,11 @@ export function MeetingList({
   onRetry,
   onScheduleClick,
   onCancelMeeting,
+  onDeleteMeeting,
 }: MeetingListProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cancellingCode, setCancellingCode] = useState<string | null>(null);
+  const [deletingCode, setDeletingCode] = useState<string | null>(null);
 
   const handleCopyInvite = async (meeting: MeetingSummary) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -49,6 +52,16 @@ export function MeetingList({
       await onCancelMeeting(code);
     } finally {
       setCancellingCode(null);
+    }
+  };
+
+  const handleDelete = async (code: string) => {
+    if (!onDeleteMeeting) return;
+    setDeletingCode(code);
+    try {
+      await onDeleteMeeting(code);
+    } finally {
+      setDeletingCode(null);
     }
   };
 
@@ -100,8 +113,12 @@ export function MeetingList({
 
   const renderRow = (meeting: MeetingSummary) => {
     const isHost = hasHostSecret(meeting.meeting_code);
+    const isTerminal =
+      meeting.status === "ended" ||
+      meeting.status === "expired" ||
+      meeting.status === "cancelled";
     const canStart = meeting.status === "scheduled" && isHost;
-    const canJoin = meeting.status === "active" || canStart;
+    const canJoin = !isTerminal && (meeting.status === "active" || canStart);
 
     return (
       <div
@@ -124,9 +141,11 @@ export function MeetingList({
                   )})`
                 : `Instant • ${formatLocalDateTime(meeting.created_at)}`}
             </span>
-            <span className="tabular-nums font-medium">
-              ID: {formatMeetingCode(meeting.meeting_code)}
-            </span>
+            {!isTerminal && (
+              <span className="tabular-nums font-medium">
+                ID: {formatMeetingCode(meeting.meeting_code)}
+              </span>
+            )}
           </div>
         </div>
 
@@ -143,24 +162,26 @@ export function MeetingList({
               {canStart ? "Start" : "Join"}
             </Link>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => handleCopyInvite(meeting)}
-            title="Copy invitation link"
-          >
-            {copiedId === meeting.id ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-[#23B559]" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                Copy
-              </>
-            )}
-          </Button>
+          {!isTerminal && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleCopyInvite(meeting)}
+              title="Copy invitation link"
+            >
+              {copiedId === meeting.id ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#23B559]" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy
+                </>
+              )}
+            </Button>
+          )}
           {canStart && (
             <Button
               size="sm"
@@ -169,6 +190,19 @@ export function MeetingList({
               onClick={() => handleCancel(meeting.meeting_code)}
               title="Cancel scheduled meeting"
               className="text-[#E02828] hover:bg-[#FEF2F2] hover:text-[#E02828]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {isTerminal && onDeleteMeeting && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={deletingCode === meeting.meeting_code}
+              onClick={() => void handleDelete(meeting.meeting_code)}
+              title="Delete meeting from history"
+              aria-label={`Delete ${meeting.title}`}
+              className="text-[#68687B] hover:bg-[#FEF2F2] hover:text-[#E02828]"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>

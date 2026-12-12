@@ -12,8 +12,11 @@ import {
   recordJoinSuccess,
 } from "@/lib/storage";
 import type {
+  ChatMessagePublic,
   ClientWsEvent,
   JoinMeetingResponse,
+  LiveKitJoinInfo,
+  MeetingSettingsResponse,
   MeetingSummary,
   MeetingTerminalReason,
   ParticipantPublic,
@@ -35,13 +38,33 @@ interface UseMeetingSocketOptions {
   meetingCode: string;
   session: JoinMeetingResponse | null;
   getLatestMediaPrefs: () => { isMuted: boolean; isVideoOn: boolean };
-  onRoomState: (meeting: MeetingSummary, participants: ParticipantPublic[]) => void;
+  onRoomState: (
+    meeting: MeetingSummary,
+    participants: ParticipantPublic[],
+    extras?: {
+      raisedHandIds?: string[];
+      chatHistory?: ChatMessagePublic[];
+      waitingParticipants?: ParticipantPublic[];
+    }
+  ) => void;
   onParticipantJoined: (participant: ParticipantPublic) => void;
   onParticipantUpdated: (participant: ParticipantPublic) => void;
   onParticipantLeft: (participantId: string) => void;
   onForceMute: (byHostName: string, isMuteAll: boolean) => void;
   onTerminalState: (reason: MeetingTerminalReason) => void;
   onSessionRefreshed: (newSession: JoinMeetingResponse) => void;
+  onChatMessage?: (message: ChatMessagePublic) => void;
+  onReaction?: (reaction: { id: string; sender_id: string; sender_name: string; emoji: string }) => void;
+  onHandStateUpdated?: (participantId: string, handRaised: boolean) => void;
+  onMeetingSettingsUpdated?: (settings: MeetingSettingsResponse) => void;
+  onWaitingRoom?: (meeting: MeetingSummary) => void;
+  onParticipantWaiting?: (participant: ParticipantPublic) => void;
+  onAdmitted?: (payload: {
+    participant: ParticipantPublic;
+    livekit: LiveKitJoinInfo;
+    participants: ParticipantPublic[];
+  }) => void;
+  onSocketError?: (code: string, message: string) => void;
 }
 
 export function useMeetingSocket({
@@ -55,6 +78,14 @@ export function useMeetingSocket({
   onForceMute,
   onTerminalState,
   onSessionRefreshed,
+  onChatMessage,
+  onReaction,
+  onHandStateUpdated,
+  onMeetingSettingsUpdated,
+  onWaitingRoom,
+  onParticipantWaiting,
+  onAdmitted,
+  onSocketError,
 }: UseMeetingSocketOptions) {
   const [status, setStatus] = useState<SocketStatus>("disconnected");
   const wsRef = useRef<WebSocket | null>(null);
@@ -81,6 +112,14 @@ export function useMeetingSocket({
     onForceMute,
     onTerminalState,
     onSessionRefreshed,
+    onChatMessage,
+    onReaction,
+    onHandStateUpdated,
+    onMeetingSettingsUpdated,
+    onWaitingRoom,
+    onParticipantWaiting,
+    onAdmitted,
+    onSocketError,
   });
   callbacksRef.current = {
     getLatestMediaPrefs,
@@ -91,6 +130,14 @@ export function useMeetingSocket({
     onForceMute,
     onTerminalState,
     onSessionRefreshed,
+    onChatMessage,
+    onReaction,
+    onHandStateUpdated,
+    onMeetingSettingsUpdated,
+    onWaitingRoom,
+    onParticipantWaiting,
+    onAdmitted,
+    onSocketError,
   };
 
   const clearTimers = useCallback(() => {
@@ -123,6 +170,53 @@ export function useMeetingSocket({
       });
     },
     [sendEvent]
+  );
+
+  const sendChatMessage = useCallback(
+    (recipientId: string | null, content: string): boolean => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(
+        JSON.stringify({
+          type: "chat_message",
+          payload: { recipient_id: recipientId, content },
+        })
+      );
+      return true;
+    },
+    []
+  );
+
+  const sendReaction = useCallback(
+    (emoji: string) => {
+      sendEvent({ type: "reaction", payload: { emoji } });
+    },
+    [sendEvent]
+  );
+
+  const sendRaiseHand = useCallback(
+    (raised: boolean) => {
+      sendEvent({ type: "raise_hand", payload: { raised } });
+    },
+    [sendEvent]
+  );
+
+  const sendRenameParticipant = useCallback(
+    (displayName: string, targetParticipantId?: string): boolean => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(
+        JSON.stringify({
+          type: "rename_participant",
+          payload: {
+            display_name: displayName,
+            ...(targetParticipantId ? { participant_id: targetParticipantId } : {}),
+          },
+        })
+      );
+      return true;
+    },
+    []
   );
 
   const sendLeaveMeeting = useCallback(() => {
@@ -217,7 +311,39 @@ export function useMeetingSocket({
             case "room_state":
               // room_state is the server's acknowledgement of a successful auth frame.
               setStatus("connected");
-              callbacksRef.current.onRoomState(msg.payload.meeting, msg.payload.participants);
+              callbacksRef.current.onRoomState(msg.payload.meeting, msg.payload.participants, {
+                raisedHandIds: msg.payload.raised_hand_ids,
+                chatHistory: msg.payload.chat_history,
+                waitingParticipants: msg.payload.waiting_participants,
+              });
+              break;
+            case "waiting_room":
+              setStatus("connected");
+              callbacksRef.current.onWaitingRoom?.(msg.payload.meeting);
+              break;
+            case "participant_waiting":
+              callbacksRef.current.onParticipantWaiting?.(msg.payload.participant);
+              break;
+            case "admitted":
+              callbacksRef.current.onAdmitted?.(msg.payload);
+              break;
+            case "chat_message":
+              callbacksRef.current.onChatMessage?.(msg.payload.message);
+              break;
+            case "reaction":
+              callbacksRef.current.onReaction?.(msg.payload);
+              break;
+            case "hand_state_updated":
+              callbacksRef.current.onHandStateUpdated?.(
+                msg.payload.participant_id,
+                msg.payload.hand_raised
+              );
+              break;
+            case "meeting_settings_updated":
+              callbacksRef.current.onMeetingSettingsUpdated?.(msg.payload.settings);
+              break;
+            case "error":
+              callbacksRef.current.onSocketError?.(msg.payload.code, msg.payload.message);
               break;
             case "participant_joined":
               callbacksRef.current.onParticipantJoined(msg.payload.participant);
@@ -404,6 +530,10 @@ export function useMeetingSocket({
   return {
     socketStatus: status,
     sendMediaStateUpdate,
+    sendChatMessage,
+    sendReaction,
+    sendRaiseHand,
+    sendRenameParticipant,
     sendLeaveMeeting,
     disconnectSocket,
   };

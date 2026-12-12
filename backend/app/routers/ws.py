@@ -4,6 +4,7 @@ import asyncio
 from datetime import timedelta
 import logging
 from typing import Any
+import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -14,7 +15,7 @@ from app.models.meeting import Meeting, utc_now
 from app.models.participant import Participant
 from app.realtime.room_manager import RoomManager
 from app.schemas.meeting import ParticipantPublic
-from app.services import host_service, meeting_service
+from app.services import chat_service, host_service, meeting_service
 from app.services.errors import ApiError
 from app.services.livekit_service import (
     delete_livekit_room,
@@ -79,7 +80,7 @@ def _revalidate_ws_session(
     )
     if not participant or participant.status == "removed":
         return (4003, "Participant removed")
-    if participant.status != "joined" or participant.participant_token_hash != token_hash:
+    if participant.status not in ("joined", "waiting") or participant.participant_token_hash != token_hash:
         return (4001, "Unauthorized")
 
     return None
@@ -179,7 +180,7 @@ async def meeting_websocket(
             await _close_quietly(websocket, 4003, "Participant removed")
             return
 
-        if participant.status != "joined":
+        if participant.status not in ("joined", "waiting"):
             await _close_quietly(websocket, 4001, "Unauthorized")
             return
 
@@ -190,29 +191,70 @@ async def meeting_websocket(
 
         meeting_id = meeting.id
         participant_id = participant.id
+        participant_status = participant.status
+        participant_is_host = participant.is_host
         participant_public = ParticipantPublic.model_validate(participant).model_dump(mode="json")
 
-        active_participants = db.scalars(
-            select(Participant)
-            .where(Participant.meeting_id == meeting.id, Participant.status == "joined")
-            .order_by(Participant.joined_at.asc())
-        ).all()
-        room_state_payload: dict[str, Any] = {
-            "meeting": _to_meeting_summary(db, meeting, settings).model_dump(mode="json"),
-            "participants": [
-                ParticipantPublic.model_validate(p).model_dump(mode="json")
-                for p in active_participants
-            ],
-        }
+        meeting_summary_dict = _to_meeting_summary(db, meeting, settings).model_dump(mode="json")
+
+        if participant_status == "waiting":
+            host_ids = [
+                hp.id
+                for hp in db.scalars(
+                    select(Participant).where(
+                        Participant.meeting_id == meeting.id,
+                        Participant.status == "joined",
+                        Participant.is_host.is_(True),
+                    )
+                ).all()
+            ]
+            room_state_payload = {"meeting": meeting_summary_dict}
+        else:
+            host_ids = []
+            active_participants = db.scalars(
+                select(Participant)
+                .where(Participant.meeting_id == meeting.id, Participant.status == "joined")
+                .order_by(Participant.joined_at.asc())
+            ).all()
+            chat_history = chat_service.list_authorized_chat_history(db, meeting.id, participant.id)
+            room_state_payload = {
+                "meeting": meeting_summary_dict,
+                "participants": [
+                    ParticipantPublic.model_validate(p).model_dump(mode="json")
+                    for p in active_participants
+                ],
+                "raised_hand_ids": [p.id for p in active_participants if p.hand_raised],
+                "chat_history": [m.model_dump(mode="json") for m in chat_history],
+            }
+            if participant_is_host:
+                waiting_participants = db.scalars(
+                    select(Participant)
+                    .where(Participant.meeting_id == meeting.id, Participant.status == "waiting")
+                    .order_by(Participant.joined_at.asc())
+                ).all()
+                room_state_payload["waiting_participants"] = [
+                    ParticipantPublic.model_validate(p).model_dump(mode="json")
+                    for p in waiting_participants
+                ]
 
     await room_manager.connect(normalized_code, participant_id, websocket)
-    await room_manager.send_personal(websocket, "room_state", room_state_payload)
-    await room_manager.broadcast(
-        normalized_code,
-        "participant_joined",
-        {"participant": participant_public},
-        exclude_participant_id=participant_id,
-    )
+    if participant_status == "waiting":
+        await room_manager.send_personal(websocket, "waiting_room", room_state_payload)
+        for hid in host_ids:
+            await room_manager.send_to_participant(
+                normalized_code,
+                hid,
+                "participant_waiting",
+                {"participant": participant_public},
+            )
+    else:
+        await room_manager.send_personal(websocket, "room_state", room_state_payload)
+        await room_manager.broadcast(
+            normalized_code,
+            "participant_joined",
+            {"participant": participant_public},
+            exclude_participant_id=participant_id,
+        )
 
     skip_disconnect_cleanup = False
     try:
@@ -248,6 +290,208 @@ async def meeting_websocket(
 
             elif event_type == "media_state_update":
                 updated_public: dict[str, Any] | None = None
+                policy_error: tuple[str, str] | None = None
+                with session_factory() as db:
+                    m = db.scalar(select(Meeting).where(Meeting.id == meeting_id))
+                    p = db.scalar(
+                        select(Participant).where(
+                            Participant.id == participant_id,
+                            Participant.status == "joined",
+                        )
+                    )
+                    if p and m:
+                        if "is_muted" in payload:
+                            req_muted = bool(payload["is_muted"])
+                            if not req_muted and not p.is_host and not m.allow_unmute:
+                                p.is_muted = True
+                                policy_error = (
+                                    "UNMUTE_DISABLED",
+                                    "The host has disabled unmuting for participants.",
+                                )
+                            else:
+                                p.is_muted = req_muted
+                        if "is_video_on" in payload:
+                            req_video = bool(payload["is_video_on"])
+                            if req_video and not p.is_host and not m.allow_video:
+                                p.is_video_on = False
+                                policy_error = (
+                                    "VIDEO_DISABLED",
+                                    "The host has disabled video for participants.",
+                                )
+                            else:
+                                p.is_video_on = req_video
+                        p.last_seen_at = utc_now()
+                        db.commit()
+                        db.refresh(p)
+                        updated_public = ParticipantPublic.model_validate(p).model_dump(mode="json")
+                if policy_error is not None:
+                    await room_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"code": policy_error[0], "message": policy_error[1]},
+                    )
+                if updated_public is not None:
+                    await room_manager.broadcast(
+                        normalized_code,
+                        "participant_updated",
+                        {"participant": updated_public},
+                    )
+
+            elif event_type == "chat_message":
+                recipient_id = payload.get("recipient_id")
+                content = str(payload.get("content", ""))
+                msg_dict: dict[str, Any] | None = None
+                err_tuple: tuple[str, str] | None = None
+                with session_factory() as db:
+                    m = db.scalar(select(Meeting).where(Meeting.id == meeting_id))
+                    p = db.scalar(
+                        select(Participant).where(
+                            Participant.id == participant_id,
+                            Participant.status == "joined",
+                        )
+                    )
+                    if m and p:
+                        try:
+                            created_msg = chat_service.create_chat_message(
+                                db,
+                                m,
+                                p,
+                                str(recipient_id) if recipient_id is not None else None,
+                                content,
+                            )
+                            msg_dict = created_msg.model_dump(mode="json")
+                        except ApiError as exc:
+                            detail = exc.detail if isinstance(exc.detail, dict) else {}
+                            err_tuple = (
+                                str(detail.get("code", "CHAT_ERROR")),
+                                str(detail.get("message", "Unable to send chat message.")),
+                            )
+                        except Exception:
+                            db.rollback()
+                            logger.exception("Failed to persist chat message for participant=%s", participant_id)
+                            err_tuple = (
+                                "CHAT_ERROR",
+                                "Unable to send chat message right now. Please try again.",
+                            )
+                if err_tuple is not None:
+                    await room_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"code": err_tuple[0], "message": err_tuple[1]},
+                    )
+                elif msg_dict is not None:
+                    rec_id = msg_dict.get("recipient_id")
+                    if rec_id:
+                        await room_manager.send_personal(websocket, "chat_message", {"message": msg_dict})
+                        await room_manager.send_to_participant(
+                            normalized_code, rec_id, "chat_message", {"message": msg_dict}
+                        )
+                    else:
+                        await room_manager.broadcast(
+                            normalized_code, "chat_message", {"message": msg_dict}
+                        )
+
+            elif event_type == "reaction":
+                emoji = str(payload.get("emoji", "")).strip()
+                if emoji not in {"👍", "❤️", "😂", "🎉", "👏", "😮"}:
+                    await room_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"code": "INVALID_REACTION", "message": "Unsupported reaction emoji."},
+                    )
+                    continue
+                reaction_payload: dict[str, Any] | None = None
+                err_tuple = None
+                with session_factory() as db:
+                    m = db.scalar(select(Meeting).where(Meeting.id == meeting_id))
+                    p = db.scalar(
+                        select(Participant).where(
+                            Participant.id == participant_id,
+                            Participant.status == "joined",
+                        )
+                    )
+                    if m and p and m.status == "active":
+                        if not p.is_host and not m.allow_reactions:
+                            err_tuple = (
+                                "REACTIONS_DISABLED",
+                                "Reactions are disabled by the host.",
+                            )
+                        else:
+                            reaction_payload = {
+                                "id": str(uuid.uuid4()),
+                                "sender_id": p.id,
+                                "sender_name": p.display_name,
+                                "emoji": emoji,
+                            }
+                if err_tuple is not None:
+                    await room_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"code": err_tuple[0], "message": err_tuple[1]},
+                    )
+                elif reaction_payload is not None:
+                    await room_manager.broadcast(normalized_code, "reaction", reaction_payload)
+
+            elif event_type == "rename_participant":
+                raw_name = str(payload.get("display_name", "")).strip()
+                if not raw_name or len(raw_name) > 60:
+                    await room_manager.send_personal(
+                        websocket,
+                        "error",
+                        {
+                            "code": "INVALID_DISPLAY_NAME",
+                            "message": "Display name must be between 1 and 60 characters.",
+                        },
+                    )
+                    continue
+                target_id = str(payload.get("participant_id") or participant_id).strip()
+                updated_public = None
+                err_tuple = None
+                with session_factory() as db:
+                    m = db.scalar(select(Meeting).where(Meeting.id == meeting_id))
+                    actor = db.scalar(
+                        select(Participant).where(
+                            Participant.id == participant_id,
+                            Participant.status == "joined",
+                        )
+                    )
+                    target = db.scalar(
+                        select(Participant).where(
+                            Participant.id == target_id,
+                            Participant.meeting_id == meeting_id,
+                            Participant.status == "joined",
+                        )
+                    )
+                    if not m or not actor or not target:
+                        err_tuple = ("PARTICIPANT_NOT_FOUND", "Participant is not active in this meeting.")
+                    elif target.id != actor.id and not actor.is_host:
+                        err_tuple = ("FORBIDDEN_HOST_ACTION", "Only the host can rename other participants.")
+                    elif target.id == actor.id and not actor.is_host and not m.allow_rename:
+                        err_tuple = ("RENAME_DISABLED", "The host has disabled renaming for participants.")
+                    else:
+                        target.display_name = raw_name
+                        target.last_seen_at = utc_now()
+                        if target.is_host:
+                            m.host_display_name = raw_name
+                        db.commit()
+                        db.refresh(target)
+                        updated_public = ParticipantPublic.model_validate(target).model_dump(mode="json")
+                if err_tuple is not None:
+                    await room_manager.send_personal(
+                        websocket,
+                        "error",
+                        {"code": err_tuple[0], "message": err_tuple[1]},
+                    )
+                elif updated_public is not None:
+                    await room_manager.broadcast(
+                        normalized_code,
+                        "participant_updated",
+                        {"participant": updated_public},
+                    )
+
+            elif event_type == "raise_hand":
+                raised = bool(payload.get("raised", True))
+                hand_updated = False
                 with session_factory() as db:
                     p = db.scalar(
                         select(Participant).where(
@@ -256,19 +500,15 @@ async def meeting_websocket(
                         )
                     )
                     if p:
-                        if "is_muted" in payload:
-                            p.is_muted = bool(payload["is_muted"])
-                        if "is_video_on" in payload:
-                            p.is_video_on = bool(payload["is_video_on"])
+                        p.hand_raised = raised
                         p.last_seen_at = utc_now()
                         db.commit()
-                        db.refresh(p)
-                        updated_public = ParticipantPublic.model_validate(p).model_dump(mode="json")
-                if updated_public is not None:
+                        hand_updated = True
+                if hand_updated:
                     await room_manager.broadcast(
                         normalized_code,
-                        "participant_updated",
-                        {"participant": updated_public},
+                        "hand_state_updated",
+                        {"participant_id": participant_id, "hand_raised": raised},
                     )
 
             elif event_type == "leave_meeting":

@@ -108,9 +108,27 @@ export function MeetingTopBar({
               </div>
               <div className="pt-1">
                 <span className="block text-[11px]">Invitation Link</span>
-                <span className="mt-0.5 block break-all text-[12px] text-[#2D8CFF]">
-                  {inviteUrl}
-                </span>
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[12px] text-[#2D8CFF]">
+                    {inviteUrl}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(inviteUrl);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2000);
+                      } catch {
+                        // Ignore
+                      }
+                    }}
+                    aria-label="Copy invitation link"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-[#2D3138] bg-[#22252A] text-white hover:bg-[#2D3138] cursor-pointer"
+                  >
+                    {copied ? <Check className="h-3.5 w-3.5 text-[#23B559]" /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
             </div>
             <button

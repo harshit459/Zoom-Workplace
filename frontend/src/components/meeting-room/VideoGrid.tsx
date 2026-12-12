@@ -30,6 +30,12 @@ export function computeGalleryLayout(
 interface VideoGridProps {
   participants: ParticipantPublic[];
   selfId: string;
+  showSelfView?: boolean;
+  mirrorSelf?: boolean;
+  hideNonVideo?: boolean;
+  pinnedParticipantId?: string | null;
+  raisedHandIds?: Set<string>;
+  onTogglePin?: (participantId: string) => void;
   activeSpeakerIds: Set<string>;
   videoTracksByIdentity: Map<string, Track>;
   screenShare: ScreenShareInfo | null;
@@ -38,6 +44,12 @@ interface VideoGridProps {
 export function VideoGrid({
   participants,
   selfId,
+  showSelfView = true,
+  mirrorSelf = true,
+  hideNonVideo = false,
+  pinnedParticipantId = null,
+  raisedHandIds,
+  onTogglePin,
   activeSpeakerIds,
   videoTracksByIdentity,
   screenShare,
@@ -63,8 +75,23 @@ export function VideoGrid({
     };
   }, [screenShare]);
 
+  const afterSelfFilter =
+    showSelfView || participants.length <= 1
+      ? participants
+      : participants.filter((p) => p.id !== selfId);
+  const videoOnly = hideNonVideo ? afterSelfFilter.filter((p) => p.is_video_on) : afterSelfFilter;
+  const unsortedDisplayed = videoOnly.length > 0 ? videoOnly : afterSelfFilter;
+  // Move participants with raised hands to the front, preserving relative order
+  const displayedParticipants =
+    raisedHandIds && raisedHandIds.size > 0
+      ? [
+          ...unsortedDisplayed.filter((p) => raisedHandIds.has(p.id)),
+          ...unsortedDisplayed.filter((p) => !raisedHandIds.has(p.id)),
+        ]
+      : unsortedDisplayed;
+
   const pageSize = isMobile ? 4 : 9;
-  const totalPages = Math.max(1, Math.ceil(participants.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(displayedParticipants.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);
 
   useEffect(() => {
@@ -97,6 +124,10 @@ export function VideoGrid({
                 isActiveSpeaker={activeSpeakerIds.has(p.id)}
                 videoTrack={videoTracksByIdentity.get(p.id)}
                 compact
+                mirrorSelf={mirrorSelf}
+                isPinned={pinnedParticipantId === p.id}
+                isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+                onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
               />
             </div>
           ))}
@@ -105,14 +136,60 @@ export function VideoGrid({
     );
   }
 
+  const pinnedParticipant = pinnedParticipantId
+    ? displayedParticipants.find((p) => p.id === pinnedParticipantId) ?? null
+    : null;
+
+  if (pinnedParticipant) {
+    const others = displayedParticipants.filter((p) => p.id !== pinnedParticipant.id);
+    return (
+      <div className="flex h-full w-full flex-col gap-3 p-3 sm:p-4">
+        {others.length > 0 && (
+          <div className="flex h-[112px] shrink-0 justify-center gap-2.5 overflow-x-auto pb-1">
+            {others.map((p) => (
+              <div key={p.id} className="h-full w-[196px] shrink-0">
+                <ParticipantTile
+                  participant={p}
+                  isSelf={p.id === selfId}
+                  isActiveSpeaker={activeSpeakerIds.has(p.id)}
+                  videoTrack={videoTracksByIdentity.get(p.id)}
+                  compact
+                  mirrorSelf={mirrorSelf}
+                  isPinned={false}
+                  isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+                  onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          <div className="aspect-video h-full max-h-full w-auto max-w-full">
+            <ParticipantTile
+              participant={pinnedParticipant}
+              isSelf={pinnedParticipant.id === selfId}
+              isActiveSpeaker={activeSpeakerIds.has(pinnedParticipant.id)}
+              videoTrack={videoTracksByIdentity.get(pinnedParticipant.id)}
+              mirrorSelf={mirrorSelf}
+              isPinned
+              isHandRaised={Boolean(raisedHandIds?.has(pinnedParticipant.id))}
+              fit="cover"
+              onTogglePin={onTogglePin ? () => onTogglePin(pinnedParticipant.id) : undefined}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const startIdx = safePage * pageSize;
-  const visibleParticipants = participants.slice(startIdx, startIdx + pageSize);
+  const visibleParticipants = displayedParticipants.slice(startIdx, startIdx + pageSize);
   const { cols } = computeGalleryLayout(visibleParticipants.length, isMobile);
 
   // Use flex-wrap centered rows so partial rows (e.g. 3, 5, 8) stay centered without awkward empty gaps
   const tileWidthClass =
     cols === 1
-      ? "w-full max-w-[920px]"
+      ? "w-full max-w-[960px]"
       : cols === 2
         ? "w-[calc(50%-6px)] max-w-[600px]"
         : "w-[calc(33.333%-8px)] max-w-[440px]";
@@ -120,7 +197,9 @@ export function VideoGrid({
   const rows = Math.max(1, Math.ceil(visibleParticipants.length / cols));
   const tileHeightClass =
     rows === 1
-      ? "h-full max-h-[620px]"
+      ? cols === 1
+        ? "max-h-full"
+        : "h-full max-h-[620px]"
       : rows === 2
         ? "h-[calc(50%-6px)] max-h-[340px]"
         : "h-[calc(33.333%-8px)] max-h-[240px]";
@@ -139,6 +218,10 @@ export function VideoGrid({
               isActiveSpeaker={activeSpeakerIds.has(p.id)}
               videoTrack={videoTracksByIdentity.get(p.id)}
               compact={visibleParticipants.length >= 5}
+              mirrorSelf={mirrorSelf}
+              isPinned={pinnedParticipantId === p.id}
+              isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+              onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
             />
           </div>
         ))}

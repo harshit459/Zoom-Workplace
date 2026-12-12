@@ -25,10 +25,33 @@ html,
 body {
   background-color: var(--zoom-surface);
   color: var(--zoom-text-primary);
-  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes zoom-float-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.75);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(var(--drift-x-mid, -6px), -28px, 0) scale(1.08);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(var(--drift-x-end, 10px), -220px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift-x-end, 10px), -310px, 0) scale(0.95);
+  }
+}
+
+.animate-zoom-float {
+  animation: zoom-float-up 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }

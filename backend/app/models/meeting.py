@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -36,6 +36,29 @@ class Meeting(Base):
     # Set once the reconciliation sweep has confirmed that no LiveKit room exists for this
     # inactive meeting (and no unexpired media token can recreate it). NULL keeps it eligible.
     media_room_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Host-controlled room security & participant permission policies (enforced server-side)
+    is_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    waiting_room_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    chat_permission: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="everyone_and_direct", server_default="everyone_and_direct"
+    )
+    allow_screen_share: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    allow_reactions: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    allow_unmute: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    allow_video: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    allow_rename: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
     last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
@@ -63,6 +86,10 @@ class Meeting(Base):
         CheckConstraint(
             "length(meeting_code) = 10 AND meeting_code NOT GLOB '*[^0-9]*'",
             name="ck_meetings_meeting_code_10_digits",
+        ),
+        CheckConstraint(
+            "chat_permission IN ('no_one', 'host_only', 'everyone', 'everyone_and_direct')",
+            name="ck_meetings_chat_permission",
         ),
         Index("ix_meetings_status_scheduled_start", "status", "scheduled_start_at"),
         Index("ix_meetings_owner_workspace", "owner_workspace_hash"),

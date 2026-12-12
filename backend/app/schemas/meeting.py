@@ -45,6 +45,14 @@ class ScheduleMeetingRequest(BaseModel):
     host_display_name: str = Field(..., min_length=1, max_length=60)
     scheduled_start_at: datetime
     duration_minutes: int = Field(default=30, ge=15, le=480)
+    waiting_room_enabled: bool = False
+    allow_unmute: bool = True
+    allow_video: bool = True
+    allow_screen_share: bool = True
+    allow_rename: bool = True
+    chat_permission: Literal["no_one", "host_only", "everyone", "everyone_and_direct"] = (
+        "everyone_and_direct"
+    )
 
     @field_validator("title", "host_display_name")
     @classmethod
@@ -124,6 +132,14 @@ class MeetingSummary(BaseModel):
     last_activity_at: datetime
     created_at: datetime
     participant_count: int = 0
+    is_locked: bool = False
+    waiting_room_enabled: bool = False
+    chat_permission: Literal["no_one", "host_only", "everyone", "everyone_and_direct"] = "everyone_and_direct"
+    allow_screen_share: bool = True
+    allow_reactions: bool = True
+    allow_unmute: bool = True
+    allow_video: bool = True
+    allow_rename: bool = True
 
     @field_validator(
         "scheduled_start_at",
@@ -195,6 +211,7 @@ class JoinMeetingResponse(BaseModel):
 
     meeting: MeetingSummary
     participant: ParticipantPublic
+    participant_status: Literal["waiting", "joined"] = "joined"
     participant_token: str
     # Rotated on every successful join (identical for an identical retry within the replay window).
     rejoin_token: str
@@ -206,3 +223,53 @@ class CancelMeetingResponse(BaseModel):
     """Response returned when a scheduled meeting is cancelled."""
 
     status: Literal["cancelled"]
+
+
+ChatPermission = Literal["no_one", "host_only", "everyone", "everyone_and_direct"]
+
+
+class UpdateMeetingSettingsRequest(BaseModel):
+    """Host-only request to update room security and participant permission policies."""
+
+    is_locked: bool | None = None
+    waiting_room_enabled: bool | None = None
+    chat_permission: ChatPermission | None = None
+    allow_screen_share: bool | None = None
+    allow_reactions: bool | None = None
+    allow_unmute: bool | None = None
+    allow_video: bool | None = None
+    allow_rename: bool | None = None
+
+
+class MeetingSettingsResponse(BaseModel):
+    """Authoritative room security & participant permission settings."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    is_locked: bool
+    waiting_room_enabled: bool
+    chat_permission: ChatPermission
+    allow_screen_share: bool
+    allow_reactions: bool
+    allow_unmute: bool
+    allow_video: bool
+    allow_rename: bool
+
+
+class ChatMessagePublic(BaseModel):
+    """Serialized public or private chat message."""
+
+    id: str
+    meeting_id: str
+    sender_id: str
+    sender_name: str
+    sender_is_host: bool
+    recipient_id: str | None = None
+    recipient_name: str | None = None
+    content: str
+    created_at: datetime
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _utc_created_at(cls, value: datetime) -> datetime:
+        return _ensure_utc_iso(value) or value

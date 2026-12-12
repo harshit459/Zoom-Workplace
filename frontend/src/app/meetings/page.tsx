@@ -4,7 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { CalendarPlus, RefreshCw } from "lucide-react";
 import { clsx } from "clsx";
-import { ApiClientError, cancelScheduledMeeting, listMeetings } from "@/lib/api";
+import {
+  ApiClientError,
+  cancelScheduledMeeting,
+  deleteEndedMeeting,
+  listMeetings,
+} from "@/lib/api";
 import { formatLocalDateTime, formatMeetingCode } from "@/lib/formatters";
 import { getHostSecret } from "@/lib/storage";
 import type { MeetingSummary } from "@/types/meeting";
@@ -52,6 +57,12 @@ export default function MeetingsPage() {
   const handleCancel = async (meetingCode: string) => {
     await cancelScheduledMeeting(meetingCode, getHostSecret(meetingCode));
     setTab("recent");
+    await fetchAll();
+  };
+
+  const handleDelete = async (meetingCode: string) => {
+    await deleteEndedMeeting(meetingCode, getHostSecret(meetingCode));
+    setSelectedId(null);
     await fetchAll();
   };
 
@@ -150,9 +161,13 @@ export default function MeetingsPage() {
                             ? formatLocalDateTime(m.scheduled_start_at)
                             : formatLocalDateTime(m.created_at)}
                         </span>
-                        <span className="tabular-nums">
-                          {formatMeetingCode(m.meeting_code)}
-                        </span>
+                        {m.status !== "ended" &&
+                          m.status !== "expired" &&
+                          m.status !== "cancelled" && (
+                            <span className="tabular-nums">
+                              {formatMeetingCode(m.meeting_code)}
+                            </span>
+                          )}
                       </div>
                     </button>
                   );
@@ -163,7 +178,11 @@ export default function MeetingsPage() {
 
           {/* Right Pane: Detail Inspector */}
           <div className="lg:col-span-7">
-            <MeetingDetail meeting={selectedMeeting} onCancelMeeting={handleCancel} />
+            <MeetingDetail
+              meeting={selectedMeeting}
+              onCancelMeeting={handleCancel}
+              onDeleteMeeting={handleDelete}
+            />
           </div>
         </div>
       </div>

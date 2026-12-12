@@ -39,7 +39,7 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-white/75 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-white/75 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -50,10 +50,10 @@ export function Dialog({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`my-auto w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-[16px] border border-[#E5E7EB] bg-white p-6 shadow-[0_12px_32px_rgba(0,0,0,0.12)] focus:outline-none`}
+        className={`my-auto w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-[16px] border border-[#E5E7EB] bg-white p-6 sm:p-8 shadow-[0_8px_28px_rgba(0,0,0,0.12)] focus:outline-none`}
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-[18px] font-semibold text-[#131619]">{title}</h2>
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-[18px] font-semibold tracking-tight text-[#131619]">{title}</h2>
           <button
             type="button"
             onClick={onClose}

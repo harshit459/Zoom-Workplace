@@ -18,19 +18,19 @@ export function ActionGrid({
   creatingInstant,
 }: ActionGridProps) {
   return (
-    <div className="grid grid-cols-2 gap-x-8 gap-y-7 sm:gap-x-10">
-      {/* New Meeting — Signature Zoom Orange */}
+    <div className="flex flex-wrap items-start justify-center gap-7 sm:gap-10">
+      {/* New meeting — Signature Zoom Orange */}
       <button
         type="button"
         onClick={onNewMeeting}
         disabled={creatingInstant}
-        className="group flex flex-col items-center gap-2.5 focus:outline-none cursor-pointer disabled:opacity-60"
+        className="group flex flex-col items-center gap-2 focus:outline-none cursor-pointer disabled:opacity-60"
       >
-        <span className="flex h-[64px] w-[64px] items-center justify-center rounded-[16px] bg-[#FF742E] text-white shadow-sm transition-transform group-hover:scale-[1.03] group-hover:bg-[#F0641E] group-active:scale-[0.98]">
-          <Video className="h-7 w-7" />
+        <span className="flex h-[56px] w-[56px] items-center justify-center rounded-[14px] bg-[#FF742E] text-white shadow-xs transition-transform group-hover:scale-[1.04] group-hover:bg-[#F0641E] group-active:scale-[0.98]">
+          <Video className="h-[26px] w-[26px]" />
         </span>
-        <span className="text-[13px] font-medium text-[#131619]">
-          {creatingInstant ? "Creating..." : "New Meeting"}
+        <span className="text-[12px] font-normal text-[#374151]">
+          {creatingInstant ? "Creating..." : "New meeting"}
         </span>
       </button>
 
@@ -38,36 +38,36 @@ export function ActionGrid({
       <button
         type="button"
         onClick={onJoin}
-        className="group flex flex-col items-center gap-2.5 focus:outline-none cursor-pointer"
+        className="group flex flex-col items-center gap-2 focus:outline-none cursor-pointer"
       >
-        <span className="flex h-[64px] w-[64px] items-center justify-center rounded-[16px] bg-[#0E72ED] text-white shadow-sm transition-transform group-hover:scale-[1.03] group-hover:bg-[#0B5ED7] group-active:scale-[0.98]">
-          <PlusSquare className="h-7 w-7" />
+        <span className="flex h-[56px] w-[56px] items-center justify-center rounded-[14px] bg-[#0E72ED] text-white shadow-xs transition-transform group-hover:scale-[1.04] group-hover:bg-[#0B5ED7] group-active:scale-[0.98]">
+          <PlusSquare className="h-[26px] w-[26px]" />
         </span>
-        <span className="text-[13px] font-medium text-[#131619]">Join</span>
+        <span className="text-[12px] font-normal text-[#374151]">Join</span>
       </button>
 
       {/* Schedule — Zoom Blue */}
       <button
         type="button"
         onClick={onSchedule}
-        className="group flex flex-col items-center gap-2.5 focus:outline-none cursor-pointer"
+        className="group flex flex-col items-center gap-2 focus:outline-none cursor-pointer"
       >
-        <span className="flex h-[64px] w-[64px] items-center justify-center rounded-[16px] bg-[#0E72ED] text-white shadow-sm transition-transform group-hover:scale-[1.03] group-hover:bg-[#0B5ED7] group-active:scale-[0.98]">
-          <CalendarPlus className="h-7 w-7" />
+        <span className="flex h-[56px] w-[56px] items-center justify-center rounded-[14px] bg-[#0E72ED] text-white shadow-xs transition-transform group-hover:scale-[1.04] group-hover:bg-[#0B5ED7] group-active:scale-[0.98]">
+          <CalendarPlus className="h-[26px] w-[26px]" />
         </span>
-        <span className="text-[13px] font-medium text-[#131619]">Schedule</span>
+        <span className="text-[12px] font-normal text-[#374151]">Schedule</span>
       </button>
 
-      {/* Share Screen — Zoom Blue */}
+      {/* Share screen — Zoom Blue */}
       <button
         type="button"
         onClick={onShareScreen}
-        className="group flex flex-col items-center gap-2.5 focus:outline-none cursor-pointer"
+        className="group flex flex-col items-center gap-2 focus:outline-none cursor-pointer"
       >
-        <span className="flex h-[64px] w-[64px] items-center justify-center rounded-[16px] bg-[#0E72ED] text-white shadow-sm transition-transform group-hover:scale-[1.03] group-hover:bg-[#0B5ED7] group-active:scale-[0.98]">
-          <MonitorUp className="h-7 w-7" />
+        <span className="flex h-[56px] w-[56px] items-center justify-center rounded-[14px] bg-[#0E72ED] text-white shadow-xs transition-transform group-hover:scale-[1.04] group-hover:bg-[#0B5ED7] group-active:scale-[0.98]">
+          <MonitorUp className="h-[26px] w-[26px]" />
         </span>
-        <span className="text-[13px] font-medium text-[#131619]">Share Screen</span>
+        <span className="text-[12px] font-normal text-[#374151]">Share screen</span>
       </button>
     </div>
   );

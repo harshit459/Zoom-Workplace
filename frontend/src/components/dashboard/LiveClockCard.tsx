@@ -12,7 +12,7 @@ export function LiveClockCard() {
   }, []);
 
   const timeString = now
-    ? now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    ? now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : "--:--";
   const dateString = now
     ? now.toLocaleDateString([], {
@@ -24,11 +24,11 @@ export function LiveClockCard() {
     : "Loading date...";
 
   return (
-    <div className="rounded-t-[12px] border-b border-[#E5E7EB] bg-[#F7F8FA] px-6 py-5">
-      <div className="tabular-nums text-[34px] font-semibold leading-tight tracking-tight text-[#131619]">
+    <div className="text-center">
+      <div className="tabular-nums text-[36px] font-bold leading-tight tracking-tight text-[#131619]">
         {timeString}
       </div>
-      <div className="mt-1 text-[13px] font-medium text-[#68687B]">{dateString}</div>
+      <div className="mt-1 text-[13px] font-normal text-[#68687B]">{dateString}</div>
     </div>
   );
 }

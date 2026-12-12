@@ -62,6 +62,17 @@ def _ensure_meetings_workspace_column(target_engine: Engine) -> None:
             )
 
 
+_MEETING_POLICY_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("is_locked", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("waiting_room_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("chat_permission", "VARCHAR(32) NOT NULL DEFAULT 'everyone_and_direct'"),
+    ("allow_screen_share", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("allow_reactions", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("allow_unmute", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("allow_video", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("allow_rename", "BOOLEAN NOT NULL DEFAULT 1"),
+)
+
 _PARTICIPANT_ADDITIVE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("rejoin_token_hash", "VARCHAR(64)"),
     ("device_key_hash", "VARCHAR(64)"),
@@ -69,11 +80,12 @@ _PARTICIPANT_ADDITIVE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("session_issued_at", "DATETIME"),
     ("join_replay_hash", "VARCHAR(64)"),
     ("disconnected_at", "DATETIME"),
+    ("hand_raised", "BOOLEAN NOT NULL DEFAULT 0"),
 )
 
 
 def _ensure_participant_security_columns(target_engine: Engine) -> None:
-    """Idempotently add session/media security columns to existing participants tables.
+    """Idempotently add session/media security & policy columns to existing tables.
 
     Every column is nullable or has a constant default, so SQLite can add it in place without a
     table rebuild and existing rows are preserved (existing rows start at generation 0).
@@ -82,9 +94,12 @@ def _ensure_participant_security_columns(target_engine: Engine) -> None:
     tables = inspector.get_table_names()
     if "meetings" in tables:
         meeting_columns = {col["name"] for col in inspector.get_columns("meetings")}
-        if "media_room_closed_at" not in meeting_columns:
-            with target_engine.begin() as conn:
+        with target_engine.begin() as conn:
+            if "media_room_closed_at" not in meeting_columns:
                 conn.execute(text("ALTER TABLE meetings ADD COLUMN media_room_closed_at DATETIME;"))
+            for name, ddl in _MEETING_POLICY_COLUMNS:
+                if name not in meeting_columns:
+                    conn.execute(text(f"ALTER TABLE meetings ADD COLUMN {name} {ddl};"))
     if "participants" not in tables:
         return
     columns = {col["name"] for col in inspector.get_columns("participants")}
@@ -100,6 +115,108 @@ def _ensure_participant_security_columns(target_engine: Engine) -> None:
         )
 
 
+def _ensure_participant_waiting_status_constraint(target_engine: Engine) -> None:
+    """Upgrade legacy SQLite participants CHECK constraint to allow 'waiting' status safely."""
+    if not _is_sqlite(str(target_engine.url)):
+        return
+    with target_engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE type='table' AND name='participants';")
+        ).fetchone()
+    if not row or not row[0]:
+        return
+    table_sql = row[0]
+    if "ck_participants_status" not in table_sql or "'waiting'" in table_sql:
+        return
+
+    with target_engine.connect() as conn:
+        conn.execute(text("PRAGMA foreign_keys=OFF;"))
+        conn.execute(text("PRAGMA legacy_alter_table=ON;"))
+        conn.commit()
+        try:
+            with conn.begin():
+                conn.execute(text("DROP INDEX IF EXISTS ix_participants_meeting_status;"))
+                conn.execute(text("DROP INDEX IF EXISTS ix_participants_meeting_device;"))
+                conn.execute(text("ALTER TABLE participants RENAME TO participants_legacy;"))
+                from app.models.participant import Participant
+
+                Participant.__table__.create(bind=conn)
+                cols = [c.name for c in Participant.__table__.columns]
+                col_list = ", ".join(cols)
+                conn.execute(
+                    text(f"INSERT INTO participants ({col_list}) SELECT {col_list} FROM participants_legacy;")
+                )
+                conn.execute(text("DROP TABLE participants_legacy;"))
+        finally:
+            conn.execute(text("PRAGMA legacy_alter_table=OFF;"))
+            conn.execute(text("PRAGMA foreign_keys=ON;"))
+            conn.commit()
+
+
+def _repair_chat_messages_and_legacy_tables(target_engine: Engine) -> None:
+    """Repair chat_messages foreign keys if an earlier SQLite table rename rewrote them to participants_legacy."""
+    with target_engine.connect() as conn:
+        chat_sql = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_messages';")
+        ).scalar()
+        has_legacy = (
+            conn.execute(
+                text("SELECT name FROM sqlite_master WHERE type='table' AND name='participants_legacy';")
+            ).scalar()
+            is not None
+        )
+        chat_needs_rebuild = bool(chat_sql and "participants_legacy" in chat_sql)
+
+        if not chat_needs_rebuild and not has_legacy:
+            return
+
+        conn.execute(text("PRAGMA foreign_keys=OFF;"))
+        conn.execute(text("PRAGMA legacy_alter_table=ON;"))
+        conn.commit()
+        try:
+            with conn.begin():
+                if chat_needs_rebuild:
+                    conn.execute(text("DROP INDEX IF EXISTS ix_chat_messages_meeting_created;"))
+                    conn.execute(text("DROP INDEX IF EXISTS ix_chat_messages_meeting_pair;"))
+                    conn.execute(text("ALTER TABLE chat_messages RENAME TO chat_messages_legacy;"))
+                    from app.models.chat_message import ChatMessage
+
+                    ChatMessage.__table__.create(bind=conn)
+                    cols = [c.name for c in ChatMessage.__table__.columns]
+                    col_list = ", ".join(cols)
+                    conn.execute(
+                        text(
+                            f"INSERT INTO chat_messages ({col_list}) "
+                            f"SELECT {col_list} FROM chat_messages_legacy "
+                            "WHERE sender_participant_id IN (SELECT id FROM participants) "
+                            "AND meeting_id IN (SELECT id FROM meetings) "
+                            "AND (recipient_participant_id IS NULL OR recipient_participant_id IN (SELECT id FROM participants));"
+                        )
+                    )
+                    conn.execute(text("DROP TABLE chat_messages_legacy;"))
+
+                if has_legacy:
+                    conn.execute(text("DROP INDEX IF EXISTS ix_participants_meeting_status;"))
+                    conn.execute(text("DROP INDEX IF EXISTS ix_participants_meeting_device;"))
+                    conn.execute(text("DROP TABLE IF EXISTS participants_legacy;"))
+                    conn.execute(
+                        text(
+                            "CREATE INDEX IF NOT EXISTS ix_participants_meeting_status "
+                            "ON participants (meeting_id, status);"
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            "CREATE INDEX IF NOT EXISTS ix_participants_meeting_device "
+                            "ON participants (meeting_id, device_key_hash);"
+                        )
+                    )
+        finally:
+            conn.execute(text("PRAGMA legacy_alter_table=OFF;"))
+            conn.execute(text("PRAGMA foreign_keys=ON;"))
+            conn.commit()
+
+
 def init_db(target_engine: Engine) -> None:
     """Create all database tables on the provided engine and apply additive migrations."""
     from app import models  # noqa: F401
@@ -107,6 +224,8 @@ def init_db(target_engine: Engine) -> None:
     Base.metadata.create_all(bind=target_engine)
     _ensure_meetings_workspace_column(target_engine)
     _ensure_participant_security_columns(target_engine)
+    _ensure_participant_waiting_status_constraint(target_engine)
+    _repair_chat_messages_and_legacy_tables(target_engine)
 
 
 def check_db_connection(db: Session) -> bool:

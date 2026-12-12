@@ -10,10 +10,12 @@ import type {
   JoinMeetingResponse,
   MeetingListResponse,
   MeetingLookupResponse,
+  MeetingSettingsResponse,
   MuteAllResponse,
   ParticipantPublic,
   RemoveParticipantResponse,
   ScheduleMeetingRequest,
+  UpdateMeetingSettingsRequest,
 } from "@/types/meeting";
 import {
   getOrCreateWorkspaceKey,
@@ -161,6 +163,23 @@ export async function cancelScheduledMeeting(
   });
 }
 
+export async function deleteEndedMeeting(
+  meetingCode: string,
+  hostSecret?: string | null
+): Promise<{ status: string }> {
+  const code = normalizeCode(meetingCode);
+  const headers: Record<string, string> = {};
+  const workspaceKey = getOrCreateWorkspaceKey();
+  headers["X-Workspace-Key"] = workspaceKey;
+  if (hostSecret) {
+    headers["X-Host-Secret"] = hostSecret;
+  }
+  return request<{ status: string }>(`/api/v1/meetings/${encodeURIComponent(code)}/history`, {
+    method: "DELETE",
+    headers,
+  });
+}
+
 export async function muteAllParticipants(
   meetingCode: string,
   participantToken: string
@@ -211,4 +230,64 @@ export async function endMeeting(
     method: "POST",
     headers: { Authorization: `Bearer ${participantToken}` },
   });
+}
+
+export async function updateMeetingSettings(
+  meetingCode: string,
+  settings: UpdateMeetingSettingsRequest,
+  participantToken: string
+): Promise<MeetingSettingsResponse> {
+  const code = normalizeCode(meetingCode);
+  return request<MeetingSettingsResponse>(
+    `/api/v1/meetings/${encodeURIComponent(code)}/settings`,
+    {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${participantToken}` },
+      body: JSON.stringify(settings),
+    }
+  );
+}
+
+export async function admitParticipant(
+  meetingCode: string,
+  participantId: string,
+  participantToken: string
+): Promise<ParticipantPublic> {
+  const code = normalizeCode(meetingCode);
+  return request<ParticipantPublic>(
+    `/api/v1/meetings/${encodeURIComponent(code)}/participants/${encodeURIComponent(participantId)}/admit`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    }
+  );
+}
+
+export async function lowerParticipantHand(
+  meetingCode: string,
+  participantId: string,
+  participantToken: string
+): Promise<ParticipantPublic> {
+  const code = normalizeCode(meetingCode);
+  return request<ParticipantPublic>(
+    `/api/v1/meetings/${encodeURIComponent(code)}/participants/${encodeURIComponent(participantId)}/lower-hand`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    }
+  );
+}
+
+export async function lowerAllHands(
+  meetingCode: string,
+  participantToken: string
+): Promise<{ lowered_count: number }> {
+  const code = normalizeCode(meetingCode);
+  return request<{ lowered_count: number }>(
+    `/api/v1/meetings/${encodeURIComponent(code)}/lower-all-hands`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${participantToken}` },
+    }
+  );
 }
