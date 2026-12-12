@@ -47,6 +47,7 @@ function makeSession(token: string): JoinMeetingResponse {
       is_video_on: true,
     },
     participant_token: token,
+    rejoin_token: "rejoin-test-token",
     livekit: { enabled: false, url: null, token: null },
     participants: [],
   };

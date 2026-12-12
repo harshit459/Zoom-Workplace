@@ -17,6 +17,7 @@ import type {
 } from "@/types/meeting";
 import {
   getOrCreateWorkspaceKey,
+  getWorkspaceKeyForJoin,
   normalizeCode,
   WorkspaceStorageError,
 } from "@/lib/storage";
@@ -125,15 +126,6 @@ export async function lookupMeeting(
   );
 }
 
-/** Browser identity for join requests; optional so joining still works when storage is blocked. */
-function optionalWorkspaceKey(): string | null {
-  try {
-    return getOrCreateWorkspaceKey();
-  } catch {
-    return null;
-  }
-}
-
 export async function joinMeeting(
   meetingCode: string,
   payload: JoinMeetingRequest,
@@ -144,11 +136,9 @@ export async function joinMeeting(
   if (hostSecret) {
     headers["X-Host-Secret"] = hostSecret;
   }
-  // Lets the server keep a participant removed by the host out of the meeting from this browser.
-  const workspaceKey = optionalWorkspaceKey();
-  if (workspaceKey) {
-    headers["X-Workspace-Key"] = workspaceKey;
-  }
+  // Required by the server. Identifies this browser profile (not a person) so a participant
+  // removed by the host cannot rejoin from the same profile; see getWorkspaceKeyForJoin.
+  headers["X-Workspace-Key"] = getWorkspaceKeyForJoin();
   return request<JoinMeetingResponse>(`/api/v1/meetings/${encodeURIComponent(code)}/join`, {
     method: "POST",
     headers,

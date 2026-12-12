@@ -92,8 +92,9 @@ def test_host_remove_participant_closes_ws_and_invalidates_token(
 ) -> None:
     called = []
 
-    async def _mock_lk_remove(_settings, meeting_code, participant_id):
+    async def _mock_lk_remove(_settings, meeting_code, participant_id, client=None):
         called.append((meeting_code, participant_id))
+        return "removed"
 
     monkeypatch.setattr("app.routers.meetings.remove_livekit_participant", _mock_lk_remove)
 
@@ -114,7 +115,7 @@ def test_host_remove_participant_closes_ws_and_invalidates_token(
             headers=host_headers,
         )
         assert rem_res.status_code == 200
-        assert rem_res.json() == {"removed_participant_id": guest_id}
+        assert rem_res.json() == {"removed_participant_id": guest_id, "media_removal": "removed"}
 
         kicked_evt = ws_guest.receive_json()
         assert kicked_evt["type"] == "kicked"
@@ -146,8 +147,9 @@ def test_host_end_meeting_notifies_all_and_blocks_rejoin(
 ) -> None:
     deleted_rooms = []
 
-    async def _mock_lk_delete(_settings, meeting_code):
+    async def _mock_lk_delete(_settings, meeting_code, client=None):
         deleted_rooms.append(meeting_code)
+        return "deleted"
 
     monkeypatch.setattr("app.routers.meetings.delete_livekit_room", _mock_lk_delete)
 
@@ -207,7 +209,7 @@ def test_ws_host_commands_verified_against_db_is_host(
     client: TestClient, monkeypatch
 ) -> None:
     async def _noop(*_args, **_kwargs):
-        return None
+        return "not_configured"
 
     monkeypatch.setattr("app.routers.ws.remove_livekit_participant", _noop)
     monkeypatch.setattr("app.routers.ws.delete_livekit_room", _noop)

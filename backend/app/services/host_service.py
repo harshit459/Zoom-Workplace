@@ -166,6 +166,7 @@ def remove_single_participant(
     target.status = "removed"
     target.left_at = now
     target.participant_token_hash = None
+    target.disconnected_at = None
     target.last_seen_at = now
     meeting.last_activity_at = now
     meeting.updated_at = now
@@ -180,17 +181,21 @@ def end_active_meeting(
 ) -> datetime:
     """End a meeting for all participants and mark joined participants as left."""
     now = utc_now()
-    joined = db.scalars(
+    remaining = db.scalars(
         select(Participant).where(
             Participant.meeting_id == meeting.id,
-            Participant.status == "joined",
+            Participant.status != "removed",
         )
     ).all()
 
-    for participant in joined:
-        participant.status = "left"
-        participant.left_at = now
-        participant.last_seen_at = now
+    for participant in remaining:
+        if participant.status == "joined":
+            participant.status = "left"
+            participant.left_at = now
+            participant.last_seen_at = now
+        # The meeting is over: no session credential or reconnect grace survives it.
+        participant.participant_token_hash = None
+        participant.disconnected_at = None
 
     meeting.status = "ended"
     meeting.ended_at = now

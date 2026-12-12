@@ -24,6 +24,18 @@ export interface CollectedRoomTracks {
 }
 
 /**
+ * Map a LiveKit identity to the VeloMeet participant ID.
+ *
+ * The backend issues generation-specific identities ("<participant_id>:<generation>") so stale
+ * media connections can be removed without touching their replacement. The UI keys tiles,
+ * audio and speaker indicators by participant ID, so the suffix is stripped here.
+ */
+export function participantIdFromIdentity(identity: string): string {
+  const match = /^(.+):\d+$/.exec(identity);
+  return match ? match[1] : identity;
+}
+
+/**
  * Collects camera, remote microphone, and screen-share tracks from a LiveKit Room.
  * Local participant microphone tracks are intentionally excluded so users never hear
  * their own microphone through local speakers.
@@ -36,13 +48,13 @@ export function collectRoomTracks(room: Room): CollectedRoomTracks {
   const collectVisual = (p: Participant) => {
     const camPub = p.getTrackPublication(Track.Source.Camera);
     if (camPub?.track && !camPub.isMuted) {
-      camMap.set(p.identity, camPub.track);
+      camMap.set(participantIdFromIdentity(p.identity), camPub.track);
     }
     const screenPub = p.getTrackPublication(Track.Source.ScreenShare);
     if (screenPub?.track && !screenPub.isMuted) {
       activeScreen = {
-        participantIdentity: p.identity,
-        participantName: p.name || p.identity,
+        participantIdentity: participantIdFromIdentity(p.identity),
+        participantName: p.name || participantIdFromIdentity(p.identity),
         track: screenPub.track,
       };
     }
@@ -56,7 +68,7 @@ export function collectRoomTracks(room: Room): CollectedRoomTracks {
     collectVisual(remote);
     const micPub = remote.getTrackPublication(Track.Source.Microphone);
     if (micPub?.track && !micPub.isMuted) {
-      audioMap.set(remote.identity, micPub.track);
+      audioMap.set(participantIdFromIdentity(remote.identity), micPub.track);
     }
   });
 
@@ -172,7 +184,7 @@ export function useLiveKitRoom({
       .on(RoomEvent.LocalTrackUnpublished, sync)
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         if (!cancelled) {
-          setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
+          setActiveSpeakerIds(new Set(speakers.map((s) => participantIdFromIdentity(s.identity))));
         }
       })
       .on(RoomEvent.Disconnected, () => {

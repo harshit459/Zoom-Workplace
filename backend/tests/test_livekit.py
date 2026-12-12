@@ -3,6 +3,8 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+
+from tests.client_helpers import JoinDefaultsTestClient
 import jwt
 
 from app.config import Settings
@@ -27,6 +29,7 @@ def test_livekit_disabled_gracefully_when_unconfigured(client: TestClient) -> No
 def test_livekit_configured_mints_scoped_jwt_and_never_exposes_secret(tmp_path: Path) -> None:
     api_secret = "super-secret-livekit-signing-key-32chars"
     lk_settings = Settings(
+        livekit_reconcile_interval_seconds=0,
         database_url=f"sqlite:///{(tmp_path / 'lk.db').as_posix()}",
         allowed_origins="http://localhost:3000",
         app_base_url="http://localhost:3000",
@@ -37,7 +40,7 @@ def test_livekit_configured_mints_scoped_jwt_and_never_exposes_secret(tmp_path: 
     )
     lk_app = create_app(lk_settings)
 
-    with TestClient(lk_app) as lk_client:
+    with JoinDefaultsTestClient(lk_app) as lk_client:
         lk_client.headers.update({"X-Workspace-Key": "lk-workspace-key-000001"})
         health_res = lk_client.get("/health")
         assert health_res.status_code == 200
@@ -65,7 +68,8 @@ def test_livekit_configured_mints_scoped_jwt_and_never_exposes_secret(tmp_path: 
             api_secret,
             algorithms=["HS256"],
         )
-        assert host_claims["sub"] == host_data["participant"]["id"]
+        # Generation-specific identity: "<participant_id>:<generation>" (first join = generation 1).
+        assert host_claims["sub"] == f'{host_data["participant"]["id"]}:1'
         assert host_claims["name"] == "Host User"
         assert host_claims["video"]["room"] == code
         assert host_claims["video"]["roomJoin"] is True
@@ -84,7 +88,7 @@ def test_livekit_configured_mints_scoped_jwt_and_never_exposes_secret(tmp_path: 
             api_secret,
             algorithms=["HS256"],
         )
-        assert guest_claims["sub"] == guest_data["participant"]["id"]
+        assert guest_claims["sub"] == f'{guest_data["participant"]["id"]}:1'
         assert guest_claims["video"]["room"] == code
         assert guest_claims["video"]["roomJoin"] is True
         assert guest_claims["video"].get("roomAdmin", False) is False

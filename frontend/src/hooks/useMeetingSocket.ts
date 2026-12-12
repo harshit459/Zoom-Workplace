@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiClientError, joinMeeting } from "@/lib/api";
 import {
   clearJoinSession,
+  clearPendingJoin,
   getHostSecret,
   getOrCreateClientSessionId,
-  getRejoinToken,
+  getJoinProof,
   saveJoinSession,
-  saveRejoinToken,
+  recordJoinSuccess,
 } from "@/lib/storage";
 import type {
   ClientWsEvent,
@@ -311,14 +312,14 @@ export function useMeetingSocket({
                 client_session_id: sessionId,
                 initial_muted: prefs.isMuted,
                 initial_video_on: prefs.isVideoOn,
-                rejoin_token: getRejoinToken(meetingCode, sessionId),
+                // Same attempt ID on every retry until a definitive answer arrives, so a
+                // lost response is replayed by the server instead of rotating twice.
+                ...getJoinProof(meetingCode, sessionId),
               },
               explicitHostSecret
             );
             if (abandoned()) return;
-            if (refreshed.rejoin_token) {
-              saveRejoinToken(meetingCode, sessionId, refreshed.rejoin_token);
-            }
+            recordJoinSuccess(meetingCode, sessionId, refreshed.rejoin_token);
             saveJoinSession(meetingCode, refreshed);
             callbacksRef.current.onSessionRefreshed(refreshed);
             connectWithToken(refreshed.participant_token, refreshed.participant.display_name);
@@ -329,6 +330,7 @@ export function useMeetingSocket({
                 // This tab can no longer prove ownership of the participant; never retry blindly.
                 terminalRef.current = true;
                 clearJoinSession(meetingCode);
+                clearPendingJoin(meetingCode);
                 callbacksRef.current.onTerminalState("unauthorized");
                 setStatus("disconnected");
                 return;

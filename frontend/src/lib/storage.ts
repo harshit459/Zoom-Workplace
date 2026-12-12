@@ -9,11 +9,33 @@ const TAB_DISPLAY_NAME_KEY = "zoom_clone_tab_display_name";
 const CLIENT_SESSION_KEY = "zoom_clone_client_session_id";
 const JOIN_SESSION_PREFIX = "zoom_clone_join_session_";
 const REJOIN_PREFIX = "zoom_clone_rejoin_";
+const PENDING_JOIN_PREFIX = "zoom_clone_pending_join_";
+const TAB_WORKSPACE_KEY = "zoom_clone_tab_workspace_key";
 const TAB_CHANNEL_NAME = "velomeet_tab_session";
 const DEFAULT_TAB_GUARD_TIMEOUT_MS = 250;
 
 /** In-memory fallback used only when sessionStorage is blocked, so the ID stays stable per tab. */
 let memoryClientSessionId: string | null = null;
+/** In-memory fallbacks used only when browser storage is blocked. */
+let memoryWorkspaceKey: string | null = null;
+const memoryPendingJoins = new Map<string, PendingJoinAttempt>();
+
+interface PendingJoinAttempt {
+  clientSessionId: string;
+  attemptId: string;
+  initialJoinSecret: string;
+}
+
+function randomHex(byteLength: number): string {
+  if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
+    throw new WorkspaceStorageError(
+      "Secure random generation (Web Crypto API) is unavailable in this browser."
+    );
+  }
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export class WorkspaceStorageError extends Error {
   constructor(message: string) {
@@ -60,6 +82,32 @@ export function getOrCreateWorkspaceKey(): string {
       "Browser localStorage is unavailable or blocked. Enable site storage to create or view workspace meetings."
     );
   }
+}
+
+/**
+ * Browser-profile key sent as X-Workspace-Key on every join (the server requires it).
+ *
+ * It identifies a browser profile, NOT a person: private windows, other browsers and cleared
+ * site data produce a different key. When localStorage is blocked it falls back to a tab-scoped
+ * key (sessionStorage) and finally to an in-memory key, so joining still works.
+ */
+export function getWorkspaceKeyForJoin(): string {
+  try {
+    return getOrCreateWorkspaceKey();
+  } catch {
+    // localStorage blocked: fall through to weaker, tab-scoped fallbacks.
+  }
+  try {
+    const existing = window.sessionStorage.getItem(TAB_WORKSPACE_KEY);
+    if (existing && existing.length >= 16) return existing;
+    const key = randomHex(24);
+    window.sessionStorage.setItem(TAB_WORKSPACE_KEY, key);
+    return key;
+  } catch (err) {
+    if (err instanceof WorkspaceStorageError) throw err;
+  }
+  if (!memoryWorkspaceKey) memoryWorkspaceKey = randomHex(24);
+  return memoryWorkspaceKey;
 }
 
 export function normalizeCode(raw: string): string {
@@ -177,7 +225,94 @@ export function rotateClientSessionId(): string {
   }
   clearAllJoinSessions();
   clearAllRejoinTokens();
+  clearAllPendingJoins();
   return freshId;
+}
+
+/** Drop every pending join attempt (attempt ID + initial join secret) held by this tab. */
+export function clearAllPendingJoins(): void {
+  memoryPendingJoins.clear();
+  removeSessionKeysWithPrefix(PENDING_JOIN_PREFIX);
+}
+
+/**
+ * Return this tab's pending join attempt for (meeting, client_session_id), creating one if needed.
+ *
+ * The attempt ID and the initial join secret are reused verbatim by every retry of the same
+ * attempt (e.g. after a lost response or a page reload), so the server returns the identical
+ * result instead of rotating credentials again. They live only in tab-scoped storage, are never
+ * put in URLs or logs, are cleared on duplicate-tab collision (cloned tabs must not share them)
+ * and are cleared once the join succeeds.
+ */
+export function getOrCreatePendingJoin(
+  meetingCode: string,
+  clientSessionId: string
+): { attemptId: string; initialJoinSecret: string } {
+  const storageKey = `${PENDING_JOIN_PREFIX}${normalizeCode(meetingCode)}`;
+  const matches = (p: Partial<PendingJoinAttempt> | null | undefined): p is PendingJoinAttempt =>
+    !!p &&
+    p.clientSessionId === clientSessionId &&
+    typeof p.attemptId === "string" &&
+    typeof p.initialJoinSecret === "string";
+
+  let stored: Partial<PendingJoinAttempt> | null = null;
+  let storageUsable = true;
+  try {
+    const raw = window.sessionStorage.getItem(storageKey);
+    stored = raw ? (JSON.parse(raw) as Partial<PendingJoinAttempt>) : null;
+  } catch {
+    storageUsable = false;
+    stored = memoryPendingJoins.get(storageKey) ?? null;
+  }
+  if (matches(stored)) {
+    return { attemptId: stored.attemptId, initialJoinSecret: stored.initialJoinSecret };
+  }
+
+  const fresh: PendingJoinAttempt = {
+    clientSessionId,
+    attemptId: randomHex(16),
+    initialJoinSecret: randomHex(32),
+  };
+  if (storageUsable) {
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(fresh));
+    } catch {
+      memoryPendingJoins.set(storageKey, fresh);
+    }
+  } else {
+    memoryPendingJoins.set(storageKey, fresh);
+  }
+  return { attemptId: fresh.attemptId, initialJoinSecret: fresh.initialJoinSecret };
+}
+
+/** Forget the pending attempt after a definitive answer (success or a terminal error). */
+export function clearPendingJoin(meetingCode: string): void {
+  const storageKey = `${PENDING_JOIN_PREFIX}${normalizeCode(meetingCode)}`;
+  memoryPendingJoins.delete(storageKey);
+  try {
+    window.sessionStorage.removeItem(storageKey);
+  } catch {
+    // Ignore
+  }
+}
+
+/** Proof fields for a join request: rejoin credential (if any) plus the pending attempt. */
+export function getJoinProof(
+  meetingCode: string,
+  clientSessionId: string
+): { rejoin_token: string | null; join_attempt_id: string; initial_join_secret: string } {
+  const pending = getOrCreatePendingJoin(meetingCode, clientSessionId);
+  return {
+    rejoin_token: getRejoinToken(meetingCode, clientSessionId),
+    join_attempt_id: pending.attemptId,
+    initial_join_secret: pending.initialJoinSecret,
+  };
+}
+
+/** Record a successful join: keep the newly rotated rejoin credential, close the attempt. */
+export function recordJoinSuccess(meetingCode: string, clientSessionId: string, rejoinToken: string): void {
+  saveRejoinToken(meetingCode, clientSessionId, rejoinToken);
+  clearPendingJoin(meetingCode);
 }
 
 interface StoredRejoinCredential {

@@ -183,6 +183,11 @@ async def meeting_websocket(
             await _close_quietly(websocket, 4001, "Unauthorized")
             return
 
+        # Realtime connection established: media is authorized without a grace deadline again.
+        participant.disconnected_at = None
+        participant.last_seen_at = utc_now()
+        db.commit()
+
         meeting_id = meeting.id
         participant_id = participant.id
         participant_public = ParticipantPublic.model_validate(participant).model_dump(mode="json")
@@ -281,6 +286,10 @@ async def meeting_websocket(
                         p.status = "left"
                         p.left_at = now
                         p.last_seen_at = now
+                        # Intentional departure: revoke the session credential and media at once
+                        # (no reconnect grace). Rejoining requires REST join with the rejoin token.
+                        p.participant_token_hash = None
+                        p.disconnected_at = None
                         if m:
                             m.last_activity_at = now
                             m.updated_at = now
@@ -293,7 +302,10 @@ async def meeting_websocket(
                 )
                 await _close_quietly(websocket, 1000, "Left meeting")
                 # A participant who has left must not keep listening via its LiveKit connection.
-                await remove_livekit_participant(settings, normalized_code, participant_id)
+                # A "failed" result is retried by the reconciliation sweep (media is revoked in DB).
+                result = await remove_livekit_participant(settings, normalized_code, participant_id)
+                if result == "failed":
+                    logger.warning("LiveKit removal after leave pending retry participant=%s", participant_id)
                 return
 
             elif event_type == "host_mute_all":
@@ -380,7 +392,9 @@ async def meeting_websocket(
                         "participant_left",
                         {"participant_id": target_id, "reason": "removed"},
                     )
-                    await remove_livekit_participant(settings, normalized_code, target_id)
+                    result = await remove_livekit_participant(settings, normalized_code, target_id)
+                    if result == "failed":
+                        logger.warning("LiveKit removal pending retry participant=%s", target_id)
 
             elif event_type == "host_end_meeting":
                 ended_at_iso: str | None = None
@@ -419,6 +433,9 @@ async def meeting_websocket(
                         p.status = "left"
                         p.left_at = now
                         p.last_seen_at = now
+                        # Unexpected drop: the existing media connection keeps its authorization
+                        # only until disconnected_at + media_reconnect_grace_seconds.
+                        p.disconnected_at = now
                         if m:
                             m.last_activity_at = now
                             m.updated_at = now

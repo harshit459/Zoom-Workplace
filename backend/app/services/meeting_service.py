@@ -5,9 +5,10 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import secrets
+import uuid
 
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -25,7 +26,8 @@ from app.schemas.meeting import (
     ScheduleMeetingRequest,
 )
 from app.services.errors import ApiError
-from app.services.livekit_service import build_livekit_join_info
+from app.services.livekit_service import build_livekit_join_info, livekit_identity
+from app.services.session_tokens import ProofKind, derive_join_credentials, replay_material
 
 SCHEDULED_GRACE_MINUTES = 60
 IDLE_EXPIRATION_HOURS = 24
@@ -200,6 +202,9 @@ def reconcile_stale_participants(db: Session) -> int:
         participant.left_at = now
         participant.last_seen_at = now
         participant.participant_token_hash = None
+        # A server restart is an outage for every client: existing media connections keep their
+        # authorization for the reconnect grace period while clients re-authenticate via REST.
+        participant.disconnected_at = now
         affected_meeting_ids.add(participant.meeting_id)
 
     if affected_meeting_ids:
@@ -395,6 +400,151 @@ def lookup_meeting(
     )
 
 
+def require_device_key_hash(workspace_key: str | None, settings: Settings) -> str:
+    """Hash the required X-Workspace-Key of a joining browser (raises 401 when missing/short).
+
+    This identifies a browser *profile*, not a person: private windows, other browsers, cleared
+    site data or a script sending a random key all produce a different hash. It is a best-effort
+    deterrent for removal, not identity authentication.
+    """
+    device_hash = device_key_hash(workspace_key, settings)
+    if device_hash is None:
+        raise ApiError(401, "WORKSPACE_KEY_REQUIRED", "A valid X-Workspace-Key header is required.")
+    return device_hash
+
+
+def _session_conflict() -> ApiError:
+    return ApiError(
+        409,
+        "PARTICIPANT_SESSION_CONFLICT",
+        "This session identifier is already in use. Start a new session to join.",
+    )
+
+
+def _service_busy() -> ApiError:
+    return ApiError(503, "SERVICE_BUSY", "The server is busy. Retry the same request.")
+
+
+def _match_replay(
+    participant: Participant,
+    candidates: list[tuple[ProofKind, str]],
+    attempt_id: str,
+    settings: Settings,
+    now: datetime,
+) -> tuple[str, str] | None:
+    """Return the exact (rejoin_token, participant_token) of the join that produced the current
+    generation, if this request is an identical retry within the replay window. Read-only."""
+    if participant.status != "joined" or not participant.join_replay_hash:
+        return None
+    issued = as_utc(participant.session_issued_at)
+    if issued is None or now - issued > timedelta(seconds=max(0, settings.join_replay_window_seconds)):
+        return None
+    pepper = settings.host_auth_pepper
+    for kind, proof in candidates:
+        if not verify_secret(replay_material(kind, proof, attempt_id), participant.join_replay_hash, pepper):
+            continue
+        rejoin, part = derive_join_credentials(
+            settings.session_token_secret,
+            participant.id,
+            participant.session_generation,
+            kind,
+            proof,
+            attempt_id,
+        )
+        # Matches only while nothing has changed since that join (no rotation, leave or removal).
+        if verify_secret(rejoin, participant.rejoin_token_hash, pepper) and verify_secret(
+            part, participant.participant_token_hash, pepper
+        ):
+            return rejoin, part
+    return None
+
+
+def _replay_candidates(
+    payload: JoinMeetingRequest,
+    participant: Participant,
+    host_secret: str | None,
+    host_secret_valid: bool,
+) -> list[tuple[ProofKind, str]]:
+    candidates: list[tuple[ProofKind, str]] = []
+    if payload.rejoin_token:
+        candidates.append(("rejoin", payload.rejoin_token))
+    if participant.is_host and host_secret_valid and host_secret:
+        candidates.append(("host", host_secret))
+    if payload.initial_join_secret:
+        candidates.append(("initial", payload.initial_join_secret))
+    return candidates
+
+
+def _activate_if_scheduled(meeting: Meeting, now: datetime) -> None:
+    if meeting.status == "scheduled":
+        meeting.status = "active"
+        meeting.started_at = now
+        meeting.last_activity_at = now
+        meeting.updated_at = now
+
+
+def _build_join_response(
+    db: Session,
+    meeting: Meeting,
+    participant: Participant,
+    rejoin_token: str,
+    participant_token: str,
+    settings: Settings,
+) -> JoinMeetingResponse:
+    active_participants = db.scalars(
+        select(Participant)
+        .where(Participant.meeting_id == meeting.id, Participant.status == "joined")
+        .order_by(Participant.joined_at.asc())
+    ).all()
+    livekit_info = build_livekit_join_info(
+        settings=settings,
+        meeting_code=meeting.meeting_code,
+        identity=livekit_identity(participant.id, participant.session_generation),
+        display_name=participant.display_name,
+        is_host=participant.is_host,
+    )
+    return JoinMeetingResponse(
+        meeting=_to_meeting_summary(db, meeting, settings),
+        participant=ParticipantPublic.model_validate(participant),
+        participant_token=participant_token,
+        rejoin_token=rejoin_token,
+        livekit=livekit_info,
+        participants=[ParticipantPublic.model_validate(p) for p in active_participants],
+    )
+
+
+def _find_participant(db: Session, meeting_id: str, client_session_id: str) -> Participant | None:
+    return db.scalar(
+        select(Participant).where(
+            Participant.meeting_id == meeting_id,
+            Participant.client_session_id == client_session_id,
+        )
+    )
+
+
+def _replay_or_conflict(
+    db: Session,
+    meeting: Meeting,
+    payload: JoinMeetingRequest,
+    host_secret: str | None,
+    host_secret_valid: bool,
+    settings: Settings,
+    now: datetime,
+) -> JoinMeetingResponse:
+    """After losing a race: return the winner's result for an identical retry, else 409."""
+    db.expire_all()
+    current = _find_participant(db, meeting.id, payload.client_session_id)
+    if current is None:
+        raise _session_conflict()
+    if current.status == "removed":
+        raise ApiError(403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host.")
+    candidates = _replay_candidates(payload, current, host_secret, host_secret_valid)
+    replay = _match_replay(current, candidates, payload.join_attempt_id, settings, now)
+    if replay is None:
+        raise _session_conflict()
+    return _build_join_response(db, meeting, current, replay[0], replay[1], settings)
+
+
 def join_meeting(
     db: Session,
     meeting_code: str,
@@ -406,11 +556,14 @@ def join_meeting(
     """Join an active meeting (or start a scheduled meeting if verified host).
 
     Identity rules:
-    - A new client_session_id creates a new participant and receives a fresh rejoin_token.
-    - Reclaiming an existing client_session_id requires proof of possession: its rejoin_token,
-      or (for a host row only) a valid host_secret. Otherwise 409 PARTICIPANT_SESSION_CONFLICT.
+    - A first join requires the client's tab-scoped initial_join_secret.
+    - Reclaiming an existing participant requires proof: its current rejoin_token, or (host rows
+      only) a valid host_secret. Every successful reclaim rotates credentials and increments the
+      media generation with a single conditional UPDATE, so concurrent requests cannot both win.
+    - An identical retry (same proof + join_attempt_id) within the replay window returns the
+      identical result without writing anything; anything else gets 409.
     - An authenticated host is never demoted on rejoin.
-    - Removed participants are blocked by client_session_id and by browser device key.
+    - Removed participants are blocked by client_session_id and by browser profile key.
     """
     normalized_code = normalize_meeting_code(meeting_code)
     meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
@@ -429,17 +582,13 @@ def join_meeting(
     if meeting.status == "scheduled" and not host_secret_valid:
         raise ApiError(409, "MEETING_NOT_STARTED", "Waiting for the host to start this meeting.")
 
-    existing_participant = db.scalar(
-        select(Participant).where(
-            Participant.meeting_id == meeting.id,
-            Participant.client_session_id == payload.client_session_id,
-        )
-    )
-    if existing_participant and existing_participant.status == "removed":
+    device_hash = require_device_key_hash(workspace_key, settings)
+
+    existing = _find_participant(db, meeting.id, payload.client_session_id)
+    if existing and existing.status == "removed":
         raise ApiError(403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host.")
 
-    device_hash = device_key_hash(workspace_key, settings)
-    if device_hash and not host_secret_valid:
+    if not host_secret_valid:
         removed_on_device = db.scalar(
             select(Participant.id)
             .where(
@@ -454,95 +603,121 @@ def join_meeting(
                 403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host."
             )
 
-    issued_rejoin_token: str | None = None
-    if existing_participant:
-        proof_by_rejoin = verify_secret(
-            payload.rejoin_token, existing_participant.rejoin_token_hash, pepper=pepper
+    attempt_id = payload.join_attempt_id
+    secret = settings.session_token_secret
+
+    if existing is not None:
+        candidates = _replay_candidates(payload, existing, host_secret, host_secret_valid)
+        replay = _match_replay(existing, candidates, attempt_id, settings, now)
+        if replay is not None:
+            return _build_join_response(db, meeting, existing, replay[0], replay[1], settings)
+
+        kind: ProofKind
+        if payload.rejoin_token and verify_secret(payload.rejoin_token, existing.rejoin_token_hash, pepper):
+            kind, proof = "rejoin", payload.rejoin_token
+        elif existing.is_host and host_secret_valid and host_secret:
+            kind, proof = "host", host_secret
+        else:
+            raise _session_conflict()
+
+        new_generation = existing.session_generation + 1
+        rejoin_token, participant_token = derive_join_credentials(
+            secret, existing.id, new_generation, kind, proof, attempt_id
         )
-        proof_by_host = existing_participant.is_host and host_secret_valid
-        if not (proof_by_rejoin or proof_by_host):
-            raise ApiError(
-                409,
-                "PARTICIPANT_SESSION_CONFLICT",
-                "This session identifier is already in use. Start a new session to join.",
+        conditions = [
+            Participant.id == existing.id,
+            Participant.status != "removed",
+            Participant.session_generation == existing.session_generation,
+        ]
+        if kind == "rejoin":
+            conditions.append(Participant.rejoin_token_hash == existing.rejoin_token_hash)
+        try:
+            # Compare-and-swap: SQLite evaluates WHERE and applies SET atomically under its single
+            # write lock, so of two requests that read the same generation exactly one matches.
+            result = db.execute(
+                update(Participant)
+                .where(*conditions)
+                .values(
+                    session_generation=new_generation,
+                    session_issued_at=now,
+                    join_replay_hash=hash_secret(replay_material(kind, proof, attempt_id), pepper),
+                    rejoin_token_hash=hash_secret(rejoin_token, pepper),
+                    participant_token_hash=hash_secret(participant_token, pepper),
+                    display_name=payload.display_name,
+                    is_host=existing.is_host or host_secret_valid,
+                    status="joined",
+                    is_muted=payload.initial_muted,
+                    is_video_on=payload.initial_video_on,
+                    left_at=None,
+                    disconnected_at=now,
+                    last_seen_at=now,
+                    device_key_hash=device_hash,
+                )
+                .execution_options(synchronize_session=False)
             )
-        is_host = existing_participant.is_host or host_secret_valid
-        if not proof_by_rejoin:
-            issued_rejoin_token = secrets.token_urlsafe(32)
-    else:
-        is_host = host_secret_valid
-        issued_rejoin_token = secrets.token_urlsafe(32)
+            if result.rowcount != 1:
+                db.rollback()
+                return _replay_or_conflict(db, meeting, payload, host_secret, host_secret_valid, settings, now)
+            _activate_if_scheduled(meeting, now)
+            meeting.last_activity_at = now
+            meeting.updated_at = now
+            db.commit()
+        except OperationalError as exc:
+            db.rollback()
+            raise _service_busy() from exc
+        db.refresh(meeting)
+        db.refresh(existing)
+        return _build_join_response(db, meeting, existing, rejoin_token, participant_token, settings)
 
-    if meeting.status == "scheduled":
-        meeting.status = "active"
-        meeting.started_at = now
-        meeting.last_activity_at = now
-        meeting.updated_at = now
-
-    participant_token = secrets.token_urlsafe(32)
-    token_hash = hash_secret(participant_token, pepper=pepper)
-    rejoin_hash = hash_secret(issued_rejoin_token, pepper=pepper) if issued_rejoin_token else None
-
-    if existing_participant:
-        participant = existing_participant
-        participant.display_name = payload.display_name
-        participant.is_host = is_host
-        participant.status = "joined"
-        participant.is_muted = payload.initial_muted
-        participant.is_video_on = payload.initial_video_on
-        participant.left_at = None
-        participant.last_seen_at = now
-        participant.participant_token_hash = token_hash
-        if rejoin_hash:
-            participant.rejoin_token_hash = rejoin_hash
-        if device_hash:
-            participant.device_key_hash = device_hash
-    else:
-        participant = Participant(
-            meeting_id=meeting.id,
-            display_name=payload.display_name,
-            client_session_id=payload.client_session_id,
-            participant_token_hash=token_hash,
-            rejoin_token_hash=rejoin_hash,
-            device_key_hash=device_hash,
-            is_host=is_host,
-            status="joined",
-            is_muted=payload.initial_muted,
-            is_video_on=payload.initial_video_on,
-            joined_at=now,
-            left_at=None,
-            last_seen_at=now,
+    if not payload.initial_join_secret:
+        raise ApiError(
+            400,
+            "INITIAL_JOIN_SECRET_REQUIRED",
+            "initial_join_secret is required to create a new participant session.",
         )
-        db.add(participant)
 
+    participant_id = str(uuid.uuid4())
+    rejoin_token, participant_token = derive_join_credentials(
+        secret, participant_id, 1, "initial", payload.initial_join_secret, attempt_id
+    )
+    participant = Participant(
+        id=participant_id,
+        meeting_id=meeting.id,
+        display_name=payload.display_name,
+        client_session_id=payload.client_session_id,
+        participant_token_hash=hash_secret(participant_token, pepper),
+        rejoin_token_hash=hash_secret(rejoin_token, pepper),
+        join_replay_hash=hash_secret(
+            replay_material("initial", payload.initial_join_secret, attempt_id), pepper
+        ),
+        session_generation=1,
+        session_issued_at=now,
+        disconnected_at=now,
+        device_key_hash=device_hash,
+        is_host=host_secret_valid,
+        status="joined",
+        is_muted=payload.initial_muted,
+        is_video_on=payload.initial_video_on,
+        joined_at=now,
+        left_at=None,
+        last_seen_at=now,
+    )
+    db.add(participant)
+    _activate_if_scheduled(meeting, now)
     meeting.last_activity_at = now
     meeting.updated_at = now
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # A concurrent first join for the same client_session_id won (unique constraint).
+        db.rollback()
+        return _replay_or_conflict(db, meeting, payload, host_secret, host_secret_valid, settings, now)
+    except OperationalError as exc:
+        db.rollback()
+        raise _service_busy() from exc
     db.refresh(meeting)
     db.refresh(participant)
-
-    active_participants = db.scalars(
-        select(Participant)
-        .where(Participant.meeting_id == meeting.id, Participant.status == "joined")
-        .order_by(Participant.joined_at.asc())
-    ).all()
-
-    livekit_info = build_livekit_join_info(
-        settings=settings,
-        meeting_code=meeting.meeting_code,
-        participant_id=participant.id,
-        display_name=participant.display_name,
-        is_host=participant.is_host,
-    )
-
-    return JoinMeetingResponse(
-        meeting=_to_meeting_summary(db, meeting, settings),
-        participant=ParticipantPublic.model_validate(participant),
-        participant_token=participant_token,
-        rejoin_token=issued_rejoin_token,
-        livekit=livekit_info,
-        participants=[ParticipantPublic.model_validate(p) for p in active_participants],
-    )
+    return _build_join_response(db, meeting, participant, rejoin_token, participant_token, settings)
 
 
 def cancel_scheduled_meeting(

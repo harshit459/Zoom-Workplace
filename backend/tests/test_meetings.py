@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+
+from tests.client_helpers import JoinDefaultsTestClient
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -215,8 +217,15 @@ def test_reconnect_same_client_session_does_not_duplicate_participant(client: Te
     assert second.status_code == 200
     assert second.json()["participant"]["id"] == p1_id
     assert len(second.json()["participants"]) == 1
-    # Rejoin authenticated by the rejoin token keeps the existing credential (no rotation).
-    assert second.json()["rejoin_token"] is None
+    # Every successful rejoin rotates the credential; the previous one cannot be used again
+    # (outside an identical retry of the same attempt).
+    rotated = second.json()["rejoin_token"]
+    assert rotated and rotated != rejoin_token
+    reused = client.post(
+        f"/api/v1/meetings/{code}/join",
+        json={"display_name": "Priya", "client_session_id": "sess-priya-123", "rejoin_token": rejoin_token},
+    )
+    assert reused.status_code == 409
 
 
 def test_cancel_scheduled_meeting_auth_and_lifecycle(client: TestClient) -> None:
@@ -366,7 +375,7 @@ def test_app_startup_does_not_touch_dev_database(
     )
     isolated_app = create_app(isolated_settings)
 
-    with TestClient(isolated_app) as local_client:
+    with JoinDefaultsTestClient(isolated_app) as local_client:
         res = local_client.get("/health")
         assert res.status_code == 200
 
@@ -456,7 +465,7 @@ def test_create_app_uses_instance_settings_without_overrides(tmp_path: Path) -> 
     custom_app = create_app(custom_settings)
     assert custom_app.dependency_overrides == {}
 
-    with TestClient(custom_app) as custom_client:
+    with JoinDefaultsTestClient(custom_app) as custom_client:
         custom_client.headers.update({"X-Workspace-Key": "custom-workspace-key-0001"})
         res = custom_client.post(
             "/api/v1/meetings",

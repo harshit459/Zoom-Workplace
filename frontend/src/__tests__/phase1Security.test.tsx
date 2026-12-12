@@ -117,7 +117,7 @@ function makeSession(token: string, overrides: Partial<JoinMeetingResponse> = {}
     },
     participant: { id: "p1", display_name: "Owner", is_host: false, is_muted: false, is_video_on: true },
     participant_token: token,
-    rejoin_token: null,
+    rejoin_token: `rejoin-${token}`,
     livekit: { enabled: true, url: "wss://lk.test", token: `lk-${token}` },
     participants: [],
     ...overrides,

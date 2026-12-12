@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+
+from tests.client_helpers import JoinDefaultsTestClient
 from sqlalchemy import select, text
 from starlette.websockets import WebSocketDisconnect
 import pytest
@@ -58,7 +60,7 @@ def test_workspace_scoped_ownership_and_public_invite_join(test_app) -> None:
     ws_a = {"X-Workspace-Key": "workspace-alpha-secret-key-1111"}
     ws_b = {"X-Workspace-Key": "workspace-beta-secret-key-2222"}
 
-    with TestClient(test_app) as raw_client:
+    with JoinDefaultsTestClient(test_app) as raw_client:
         # Missing workspace key rejected on create/schedule/list
         assert raw_client.get("/api/v1/meetings").status_code == 401
         assert (
@@ -87,15 +89,24 @@ def test_workspace_scoped_ownership_and_public_invite_join(test_app) -> None:
         assert list_b["upcoming"] == []
         assert list_b["recent"] == []
 
-        # Public invitation lookup and join still work without X-Workspace-Key
+        # Public invitation lookup works without X-Workspace-Key
         lookup = raw_client.get(
             f"/api/v1/meetings/lookup?identifier={meeting['invite_token']}"
         )
         assert lookup.status_code == 200
         assert lookup.json()["can_join"] is True
 
+        # Joining requires the guest browser's own X-Workspace-Key (any browser profile has one);
+        # it does not need to match the meeting owner's workspace.
+        no_key = raw_client.post(
+            f"/api/v1/meetings/{meeting['meeting_code']}/join",
+            json={"display_name": "Guest", "client_session_id": "sess-pub-guest-1"},
+        )
+        assert no_key.status_code == 401
+        assert no_key.json()["detail"]["code"] == "WORKSPACE_KEY_REQUIRED"
         joined = raw_client.post(
             f"/api/v1/meetings/{meeting['meeting_code']}/join",
+            headers={"X-Workspace-Key": "guest-browser-profile-key-9999"},
             json={"display_name": "Guest", "client_session_id": "sess-pub-guest-1"},
         )
         assert joined.status_code == 200
@@ -151,7 +162,7 @@ def test_sqlite_additive_migration_preserves_legacy_rows_unexposed(tmp_path: Pat
 
     # Booting app applies additive migration idempotently and preserves legacy row
     app = create_app(Settings(database_url=db_url))
-    with TestClient(app) as client:
+    with JoinDefaultsTestClient(app) as client:
         res = client.get(
             "/api/v1/meetings",
             headers={"X-Workspace-Key": "any-workspace-key-123456"},
@@ -176,7 +187,7 @@ def test_startup_reconciles_stale_joined_participants_across_restart(tmp_path: P
 
     # 1. Start instance A, create and join meeting
     app_a = create_app(settings)
-    with TestClient(app_a) as client_a:
+    with JoinDefaultsTestClient(app_a) as client_a:
         created = client_a.post(
             "/api/v1/meetings",
             headers=ws_headers,
@@ -187,7 +198,7 @@ def test_startup_reconciles_stale_joined_participants_across_restart(tmp_path: P
 
         joined = client_a.post(
             f"/api/v1/meetings/{code}/join",
-            headers={"X-Host-Secret": host_secret},
+            headers={"X-Host-Secret": host_secret, **ws_headers},
             json={"display_name": "Host", "client_session_id": "sess-restart-1"},
         ).json()
         old_token = joined["participant_token"]
@@ -195,7 +206,7 @@ def test_startup_reconciles_stale_joined_participants_across_restart(tmp_path: P
 
     # 2. Start instance B on the same SQLite DB
     app_b = create_app(settings)
-    with TestClient(app_b) as client_b:
+    with JoinDefaultsTestClient(app_b) as client_b:
         # Old participant is now 'left' and old token is invalid
         with app_b.state.session_local() as db:
             p = db.scalar(select(Participant).where(Participant.id == old_participant_id))
@@ -212,7 +223,7 @@ def test_startup_reconciles_stale_joined_participants_across_restart(tmp_path: P
         # Rejoin using same client_session_id -> reuses same participant record with fresh token
         rejoined = client_b.post(
             f"/api/v1/meetings/{code}/join",
-            headers={"X-Host-Secret": host_secret},
+            headers={"X-Host-Secret": host_secret, **ws_headers},
             json={"display_name": "Host", "client_session_id": "sess-restart-1"},
         ).json()
         assert rejoined["participant"]["id"] == old_participant_id

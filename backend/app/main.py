@@ -1,6 +1,8 @@
 """FastAPI application entrypoint, lifespan, CORS, and health endpoint."""
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import logging
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -21,18 +23,36 @@ from app.realtime.room_manager import RoomManager
 from app.routers.livekit_webhook import router as livekit_webhook_router
 from app.routers.meetings import router as meetings_router
 from app.routers.ws import router as ws_router
+from app.services import media_reconciler
 from app.services.meeting_service import reconcile_stale_participants
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize DB, reconcile stale participants, and dispose resources on shutdown."""
+    settings: Settings = app.state.settings
     init_db(app.state.engine)
     with app.state.session_local() as db:
         reconcile_stale_participants(db)
+    # Compare this fingerprint across instances: all must share one SESSION_TOKEN_SECRET.
+    logger.info("Session token secret fingerprint: %s", settings.session_secret_fingerprint)
+
+    reconciler: asyncio.Task[None] | None = None
+    if settings.livekit_configured and settings.livekit_reconcile_interval_seconds > 0:
+        reconciler = asyncio.create_task(
+            media_reconciler.run_reconciler(settings, app.state.session_local),
+            name="livekit-reconciler",
+        )
+    app.state.reconciler_task = reconciler
     try:
         yield
     finally:
+        if reconciler is not None:
+            reconciler.cancel()
+            with suppress(asyncio.CancelledError):
+                await reconciler
         await app.state.room_manager.close_all()
         app.state.engine.dispose()
 

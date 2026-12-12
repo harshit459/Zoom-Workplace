@@ -10,12 +10,12 @@ import {
   ensureUniqueTabSession,
   getHostSecret,
   getOrCreateClientSessionId,
-  getRejoinToken,
+  getJoinProof,
   getStoredDisplayName,
   hasHostSecret,
+  recordJoinSuccess,
   rotateClientSessionId,
   saveJoinSession,
-  saveRejoinToken,
   setStoredDisplayName,
 } from "@/lib/storage";
 import type { MeetingLookupResponse } from "@/types/meeting";
@@ -188,7 +188,8 @@ export default function PreJoinPage({
             client_session_id: sessionId,
             initial_muted: muted,
             initial_video_on: videoOn && !mediaError,
-            rejoin_token: getRejoinToken(meetingCode, sessionId),
+            // Rejoin credential + this tab's pending attempt (reused verbatim on retries).
+            ...getJoinProof(meetingCode, sessionId),
           },
           explicitHostSecret
         );
@@ -206,9 +207,7 @@ export default function PreJoinPage({
         clientSessionId = rotateClientSessionId();
         res = await attemptJoin(clientSessionId);
       }
-      if (res.rejoin_token) {
-        saveRejoinToken(meetingCode, clientSessionId, res.rejoin_token);
-      }
+      recordJoinSuccess(meetingCode, clientSessionId, res.rejoin_token);
       saveJoinSession(meetingCode, res);
       stopMediaTracks();
       router.push(`/room/${meetingCode}`);

@@ -62,17 +62,36 @@ def _ensure_meetings_workspace_column(target_engine: Engine) -> None:
             )
 
 
+_PARTICIPANT_ADDITIVE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("rejoin_token_hash", "VARCHAR(64)"),
+    ("device_key_hash", "VARCHAR(64)"),
+    ("session_generation", "INTEGER NOT NULL DEFAULT 0"),
+    ("session_issued_at", "DATETIME"),
+    ("join_replay_hash", "VARCHAR(64)"),
+    ("disconnected_at", "DATETIME"),
+)
+
+
 def _ensure_participant_security_columns(target_engine: Engine) -> None:
-    """Idempotently add rejoin_token_hash / device_key_hash to existing participants tables."""
+    """Idempotently add session/media security columns to existing participants tables.
+
+    Every column is nullable or has a constant default, so SQLite can add it in place without a
+    table rebuild and existing rows are preserved (existing rows start at generation 0).
+    """
     inspector = inspect(target_engine)
-    if "participants" not in inspector.get_table_names():
+    tables = inspector.get_table_names()
+    if "meetings" in tables:
+        meeting_columns = {col["name"] for col in inspector.get_columns("meetings")}
+        if "media_room_closed_at" not in meeting_columns:
+            with target_engine.begin() as conn:
+                conn.execute(text("ALTER TABLE meetings ADD COLUMN media_room_closed_at DATETIME;"))
+    if "participants" not in tables:
         return
     columns = {col["name"] for col in inspector.get_columns("participants")}
     with target_engine.begin() as conn:
-        if "rejoin_token_hash" not in columns:
-            conn.execute(text("ALTER TABLE participants ADD COLUMN rejoin_token_hash VARCHAR(64);"))
-        if "device_key_hash" not in columns:
-            conn.execute(text("ALTER TABLE participants ADD COLUMN device_key_hash VARCHAR(64);"))
+        for name, ddl in _PARTICIPANT_ADDITIVE_COLUMNS:
+            if name not in columns:
+                conn.execute(text(f"ALTER TABLE participants ADD COLUMN {name} {ddl};"))
         conn.execute(
             text(
                 "CREATE INDEX IF NOT EXISTS ix_participants_meeting_device "

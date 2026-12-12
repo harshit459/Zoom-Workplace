@@ -12,6 +12,8 @@ from collections.abc import Generator
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+
+from tests.client_helpers import JoinDefaultsTestClient
 import jwt
 from livekit import api
 import pytest
@@ -279,8 +281,9 @@ def lk_client(tmp_path: Path) -> Generator[TestClient, None, None]:
         livekit_url="wss://phase1.livekit.test",
         livekit_api_key=LK_KEY,
         livekit_api_secret=LK_SECRET,
+        livekit_reconcile_interval_seconds=0,  # sweep tested separately with a fake client
     )
-    with TestClient(create_app(settings)) as c:
+    with JoinDefaultsTestClient(create_app(settings)) as c:
         c.headers.update({"X-Workspace-Key": "lk-phase1-workspace-key-001"})
         yield c
 
@@ -289,14 +292,16 @@ def lk_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 def lk_calls(monkeypatch) -> dict[str, list]:
     calls: dict[str, list] = {"delete_room": [], "remove_participant": []}
 
-    async def _delete(_settings, room):
+    async def _delete(_settings, room, client=None):
         calls["delete_room"].append(room)
+        return "deleted"
 
-    async def _remove(_settings, room, identity):
+    async def _remove(_settings, room, identity, client=None):
         calls["remove_participant"].append((room, identity))
+        return "removed"
 
     monkeypatch.setattr("app.routers.livekit_webhook.delete_livekit_room", _delete)
-    monkeypatch.setattr("app.routers.livekit_webhook.remove_livekit_participant", _remove)
+    monkeypatch.setattr("app.routers.livekit_webhook.remove_livekit_identity", _remove)
     monkeypatch.setattr("app.routers.meetings.delete_livekit_room", _delete)
     monkeypatch.setattr("app.routers.meetings.remove_livekit_participant", _remove)
     return calls
@@ -311,6 +316,11 @@ def _signed_webhook(client: TestClient, payload: dict, secret: str = LK_SECRET):
         content=body,
         headers={"Authorization": token, "Content-Type": "application/webhook+json"},
     )
+
+
+def _lk_identity(join_response: dict) -> str:
+    """The LiveKit identity the server issued ("<participant_id>:<generation>")."""
+    return jwt.decode(join_response["livekit"]["token"], LK_SECRET, algorithms=["HS256"])["sub"]
 
 
 def _participant_joined(code: str, identity: str) -> dict:
@@ -342,10 +352,10 @@ def test_ended_meeting_rejects_new_media_authorization(lk_client: TestClient, lk
     # A retained (still unexpired) LiveKit token that reconnects recreates the room: evicted.
     started = _signed_webhook(lk_client, {"event": "room_started", "room": {"name": code}})
     assert started.status_code == 200
-    assert started.json() == {"action": "delete_room"}
+    assert started.json()["action"] == "delete_room"
 
     joined = _signed_webhook(lk_client, _participant_joined(code, guest["participant"]["id"]))
-    assert joined.json() == {"action": "delete_room"}
+    assert joined.json()["action"] == "delete_room"
     assert lk_calls["delete_room"] == [code, code, code]
 
 
@@ -358,14 +368,14 @@ def test_removed_participant_retained_livekit_token_is_evicted(lk_client: TestCl
 
     res = _signed_webhook(lk_client, _participant_joined(code, guest_id))
     assert res.status_code == 200
-    assert res.json() == {"action": "remove_participant"}
+    assert res.json()["action"] == "remove_participant"
     assert lk_calls["remove_participant"] == [(code, guest_id), (code, guest_id)]
 
     published = _signed_webhook(
         lk_client,
         {"event": "track_published", "room": {"name": code}, "participant": {"identity": guest_id}},
     )
-    assert published.json() == {"action": "remove_participant"}
+    assert published.json()["action"] == "remove_participant"
 
 
 def test_webhook_allows_authorized_participants_and_evicts_unknown_identities(
@@ -374,18 +384,18 @@ def test_webhook_allows_authorized_participants_and_evicts_unknown_identities(
     code, _secret = _create_meeting(lk_client)
     guest = _join(lk_client, code, "sess-lk-ok-00001").json()
 
-    ok = _signed_webhook(lk_client, _participant_joined(code, guest["participant"]["id"]))
-    assert ok.json() == {"action": "none"}
+    ok = _signed_webhook(lk_client, _participant_joined(code, _lk_identity(guest)))
+    assert ok.json()["action"] == "none"
 
     room_ok = _signed_webhook(lk_client, {"event": "room_started", "room": {"name": code}})
-    assert room_ok.json() == {"action": "none"}
+    assert room_ok.json()["action"] == "none"
 
     unknown = _signed_webhook(lk_client, _participant_joined(code, "not-a-participant"))
-    assert unknown.json() == {"action": "remove_participant"}
+    assert unknown.json()["action"] == "remove_participant"
 
     # Rooms outside this app's naming scheme are left alone.
     foreign = _signed_webhook(lk_client, {"event": "room_started", "room": {"name": "other-app-room"}})
-    assert foreign.json() == {"action": "none"}
+    assert foreign.json()["action"] == "none"
     assert lk_calls["delete_room"] == []
 
 

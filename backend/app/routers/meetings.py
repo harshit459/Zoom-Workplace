@@ -98,8 +98,10 @@ def join_meeting(
 ) -> JoinMeetingResponse:
     """Join an active meeting (or start a scheduled meeting as verified host).
 
-    X-Workspace-Key is optional here; when present it identifies the browser so that a
-    participant removed by the host cannot rejoin from the same browser with a new session ID.
+    X-Workspace-Key is required (401 without it). It identifies a browser profile so that a
+    participant removed by the host cannot rejoin from the same profile with a new session ID.
+    It is NOT identity authentication: private windows, other browsers or a regenerated key
+    bypass it. Stronger removal needs user accounts (Milestone B).
     """
     return meeting_service.join_meeting(
         db, meeting_code, payload, x_host_secret, settings, workspace_key=x_workspace_key
@@ -212,8 +214,10 @@ async def remove_participant(
         "participant_left",
         {"participant_id": removed.id, "reason": "removed"},
     )
-    await remove_livekit_participant(settings, normalized_code, removed.id)
-    return {"removed_participant_id": removed.id}
+    # The DB removal above is authoritative and already committed. media_removal reports what
+    # actually happened on LiveKit; "failed" is retried by the reconciliation sweep.
+    media_removal = await remove_livekit_participant(settings, normalized_code, removed.id)
+    return {"removed_participant_id": removed.id, "media_removal": media_removal}
 
 
 @router.post("/{meeting_code}/end")

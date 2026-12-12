@@ -68,6 +68,10 @@ export interface JoinMeetingRequest {
   initial_video_on: boolean;
   /** Server-issued proof of possession; required to reclaim an existing client_session_id. */
   rejoin_token?: string | null;
+  /** Random per-attempt ID, reused verbatim on retries of the same attempt (idempotency). */
+  join_attempt_id: string;
+  /** Random tab-scoped secret proving a first join (and retries of a lost first join). */
+  initial_join_secret?: string | null;
 }
 
 export interface ParticipantPublic {
@@ -89,7 +93,7 @@ export interface JoinMeetingResponse {
   participant: ParticipantPublic;
   participant_token: string;
   /** Present only when the server minted a new rejoin credential; null means keep the current one. */
-  rejoin_token?: string | null;
+  rejoin_token: string;
   livekit: LiveKitJoinInfo;
   participants: ParticipantPublic[];
 }
