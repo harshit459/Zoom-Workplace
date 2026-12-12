@@ -115,7 +115,7 @@ def test_websocket_connect_clears_deadline_and_drop_starts_grace(
     with ws_connect(client, code, guest["participant_token"]) as ws:
         ws.receive_json()  # room_state
         assert _row(db_session, pid).disconnected_at is None
-        far_future = datetime.now(timezone.utc) + timedelta(hours=1)
+        far_future = datetime.now(timezone.utc) + timedelta(minutes=20)
         assert _decide(db_session, test_settings, code, identity, now=far_future) == "none"
 
     # Unexpected drop: status left, grace period starts; the old connection is bounded by it.

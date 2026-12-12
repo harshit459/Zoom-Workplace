@@ -15,6 +15,7 @@ interface SpeakerViewProps {
   pinnedParticipantId?: string | null;
   raisedHandIds?: Set<string>;
   onTogglePin?: (participantId: string) => void;
+  onOpenParticipants?: () => void;
   activeSpeakerIds: Set<string>;
   videoTracksByIdentity: Map<string, Track>;
   screenShare: ScreenShareInfo | null;
@@ -29,6 +30,7 @@ export function SpeakerView({
   pinnedParticipantId = null,
   raisedHandIds,
   onTogglePin,
+  onOpenParticipants,
   activeSpeakerIds,
   videoTracksByIdentity,
   screenShare,
@@ -58,6 +60,7 @@ export function SpeakerView({
         raisedHandIds={raisedHandIds}
         pinnedParticipantId={pinnedParticipantId}
         onTogglePin={onTogglePin}
+        onOpenParticipants={onOpenParticipants}
         activeSpeakerIds={activeSpeakerIds}
         videoTracksByIdentity={videoTracksByIdentity}
         screenShare={screenShare}
@@ -80,22 +83,31 @@ export function SpeakerView({
   return (
     <div className="flex h-full w-full flex-col gap-3 p-3 sm:p-4">
       {others.length > 0 && (
-        <div className="flex h-[112px] shrink-0 justify-center gap-2.5 overflow-x-auto pb-1">
-          {others.map((p) => (
-            <div key={p.id} className="h-full w-[196px] shrink-0">
-              <ParticipantTile
-                participant={p}
-                isSelf={p.id === selfId}
-                isActiveSpeaker={activeSpeakerIds.has(p.id)}
-                videoTrack={videoTracksByIdentity.get(p.id)}
-                compact
-                mirrorSelf={mirrorSelf}
-                isPinned={pinnedParticipantId === p.id}
-                isHandRaised={Boolean(raisedHandIds?.has(p.id))}
-                onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
-              />
-            </div>
-          ))}
+        <div className="flex w-full shrink-0 justify-center">
+          <div
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+            className="no-scrollbar flex h-[112px] w-fit max-w-full gap-2.5 overflow-x-auto overflow-y-hidden scroll-smooth"
+          >
+            {others.map((p) => (
+              <div key={p.id} className="h-full w-[196px] shrink-0">
+                <ParticipantTile
+                  participant={p}
+                  isSelf={p.id === selfId}
+                  isActiveSpeaker={activeSpeakerIds.has(p.id)}
+                  videoTrack={videoTracksByIdentity.get(p.id)}
+                  compact
+                  mirrorSelf={mirrorSelf}
+                  isPinned={pinnedParticipantId === p.id}
+                  isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+                  onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

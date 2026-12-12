@@ -20,7 +20,7 @@ import {
   Video,
   VideoOff,
 } from "lucide-react";
-import { HostControls } from "@/components/meeting-room/HostControls";
+import { CheckeredShieldIcon, HostControls } from "@/components/meeting-room/HostControls";
 import { LeaveMeetingDialog } from "@/components/meeting-room/LeaveMeetingDialog";
 import { REACTION_PRESETS } from "@/components/meeting-room/ReactionsOverlay";
 
@@ -516,6 +516,22 @@ export function ControlToolbar({
               >
                 <span>Copy invite link</span>
               </button>
+              {isHost && (
+                <>
+                  <div className="my-1 border-t border-[#2D3138]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setParticipantsMenuOpen(false);
+                      setHostToolsRequest({ view: "root", nonce: Date.now() });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-[#E5E7EB] transition-colors hover:bg-[#2D3138] cursor-pointer"
+                  >
+                    <span>Host tools for participants</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -708,17 +724,15 @@ export function ControlToolbar({
         </div>
 
         {isHost && (
-          <>
-            <span className="mx-0.5 hidden h-6 w-px bg-[#2D3138] sm:block" aria-hidden="true" />
-            <HostControls
-              meeting={meeting}
-              onUpdateSettings={onUpdateSettings}
-              onMuteAll={onMuteAll}
-              onEndMeetingForAll={onEndMeetingForAll}
-              busy={hostBusy}
-              externalOpenRequest={hostToolsRequest}
-            />
-          </>
+          <HostControls
+            meeting={meeting}
+            onUpdateSettings={onUpdateSettings}
+            onMuteAll={onMuteAll}
+            onEndMeetingForAll={onEndMeetingForAll}
+            busy={hostBusy}
+            hideTrigger
+            externalOpenRequest={hostToolsRequest}
+          />
         )}
 
         {/* More Menu (visible on all viewports including 375x812 mobile) */}
@@ -737,6 +751,19 @@ export function ControlToolbar({
           {moreMenuOpen && (
             <div className="absolute bottom-[62px] right-0 z-40 w-[276px] rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-3 shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
               <div className="grid grid-cols-3 gap-2">
+                {isHost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setHostToolsRequest({ view: "root", nonce: Date.now() });
+                    }}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-[8px] px-2 py-2.5 text-center text-[11px] font-medium text-white hover:bg-[#2D3138] cursor-pointer"
+                  >
+                    <CheckeredShieldIcon className="h-[19px] w-[19px] text-white" />
+                    <span>Host tools</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

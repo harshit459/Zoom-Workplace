@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     media_reconnect_grace_seconds: int = 120
     # Best-effort interval of the LiveKit reconciliation sweep (0 disables it). Not a deadline.
     livekit_reconcile_interval_seconds: int = 30
+    # Default maximum duration (minutes) for active meetings before automatic end (0 disables it).
+    default_meeting_max_duration_minutes: int = 30
+    # How often (seconds) to sweep for active meetings exceeding the max duration (0 disables it).
+    meeting_expiry_sweep_interval_seconds: int = 30
 
     @field_validator("allowed_origins")
     @classmethod

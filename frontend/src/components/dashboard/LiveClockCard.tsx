@@ -19,16 +19,17 @@ export function LiveClockCard() {
         weekday: "long",
         month: "long",
         day: "numeric",
-        year: "numeric",
       })
     : "Loading date...";
 
   return (
     <div className="text-center">
-      <div className="tabular-nums text-[36px] font-bold leading-tight tracking-tight text-[#131619]">
+      <div className="tabular-nums text-[40px] font-semibold leading-[44px] tracking-[-0.02em] text-[#1D1F23]">
         {timeString}
       </div>
-      <div className="mt-1 text-[13px] font-normal text-[#68687B]">{dateString}</div>
+      <div className="mt-[8px] text-[14px] font-normal leading-[20px] text-[#6E7680]">
+        {dateString}
+      </div>
     </div>
   );
 }

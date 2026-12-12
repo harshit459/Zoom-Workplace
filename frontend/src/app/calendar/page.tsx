@@ -117,6 +117,10 @@ export default function CalendarPage() {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("schedule") === "1") {
+      setScheduleOpen(true);
+    }
     void fetchMeetings();
   }, [fetchMeetings]);
 

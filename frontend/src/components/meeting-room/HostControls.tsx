@@ -8,12 +8,36 @@ import {
   MicOff,
   MonitorUp,
   PhoneOff,
-  Shield,
   Smile,
   Video,
   X,
 } from "lucide-react";
 import type { ChatPermission, MeetingSummary, UpdateMeetingSettingsRequest } from "@/types/meeting";
+
+export function CheckeredShieldIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M12 2.4 4.5 5.4v6c0 4.8 3.2 8.7 7.5 10.2 4.3-1.5 7.5-5.4 7.5-10.2v-6L12 2.4Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <clipPath id="checkered-shield-inner">
+        <path d="M12 4.6 6.4 6.9v4.5c0 3.7 2.4 6.7 5.6 8 3.2-1.3 5.6-4.3 5.6-8V6.9L12 4.6Z" />
+      </clipPath>
+      <g clipPath="url(#checkered-shield-inner)">
+        <rect x="6" y="4" width="6" height="8" fill="currentColor" />
+        <rect x="12" y="12" width="6" height="8" fill="currentColor" />
+      </g>
+    </svg>
+  );
+}
 
 interface HostControlsProps {
   meeting: MeetingSummary;
@@ -21,6 +45,7 @@ interface HostControlsProps {
   onMuteAll: () => Promise<void>;
   onEndMeetingForAll: () => Promise<void>;
   busy: boolean;
+  hideTrigger?: boolean;
   externalOpenRequest?: { view: "root" | "share"; nonce: number } | null;
 }
 
@@ -74,6 +99,7 @@ export function HostControls({
   onMuteAll,
   onEndMeetingForAll,
   busy,
+  hideTrigger = false,
   externalOpenRequest = null,
 }: HostControlsProps) {
   const [open, setOpen] = useState(false);
@@ -115,25 +141,27 @@ export function HostControls({
 
   return (
     <div className="relative" ref={ref}>
-      <button
-        type="button"
-        onClick={() => {
-          setOpen((prev) => {
-            const next = !prev;
-            if (next) setActiveView("root");
-            return next;
-          });
-        }}
-        className={`flex flex-col items-center justify-center gap-1 rounded-[8px] px-2 py-1.5 transition-colors cursor-pointer sm:px-3 ${
-          open ? "bg-[#2D3138] text-white" : "text-[#E5E7EB] hover:bg-[#2D3138]"
-        }`}
-      >
-        <Shield className="h-[19px] w-[19px]" />
-        <span className="whitespace-nowrap text-[10px] font-medium sm:text-[11px]">
-          <span className="sm:hidden">Host</span>
-          <span className="hidden sm:inline">Host tools</span>
-        </span>
-      </button>
+      {!hideTrigger && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen((prev) => {
+              const next = !prev;
+              if (next) setActiveView("root");
+              return next;
+            });
+          }}
+          className={`flex flex-col items-center justify-center gap-1 rounded-[8px] px-2 py-1.5 transition-colors cursor-pointer sm:px-3 ${
+            open ? "bg-[#2D3138] text-white" : "text-[#E5E7EB] hover:bg-[#2D3138]"
+          }`}
+        >
+          <CheckeredShieldIcon className="h-[19px] w-[19px]" />
+          <span className="whitespace-nowrap text-[10px] font-medium sm:text-[11px]">
+            <span className="sm:hidden">Host</span>
+            <span className="hidden sm:inline">Host tools</span>
+          </span>
+        </button>
+      )}
 
       {open && (
         <div

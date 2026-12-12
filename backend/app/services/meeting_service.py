@@ -33,6 +33,7 @@ from app.services.session_tokens import ProofKind, derive_join_credentials, repl
 SCHEDULED_GRACE_MINUTES = 60
 IDLE_EXPIRATION_HOURS = 24
 SCHEDULE_SKEW_TOLERANCE_MINUTES = 2
+DEFAULT_ACTIVE_MEETING_MAX_MINUTES = 30
 
 
 def as_utc(dt: datetime | None) -> datetime | None:
@@ -88,8 +89,13 @@ def _joined_participant_count(db: Session, meeting_id: str) -> int:
     return int(count or 0)
 
 
-def evaluate_meeting_lifecycle(db: Session, meeting: Meeting, now: datetime | None = None) -> bool:
-    """Apply deterministic expiration rules; returns True if status changed."""
+def evaluate_meeting_lifecycle(
+    db: Session,
+    meeting: Meeting,
+    now: datetime | None = None,
+    max_active_minutes: int = DEFAULT_ACTIVE_MEETING_MAX_MINUTES,
+) -> bool:
+    """Apply deterministic expiration and auto-end rules; returns True if status changed."""
     current = now or utc_now()
     if meeting.status == "scheduled" and meeting.scheduled_start_at is not None:
         start_utc = as_utc(meeting.scheduled_start_at)
@@ -101,6 +107,24 @@ def evaluate_meeting_lifecycle(db: Session, meeting: Meeting, now: datetime | No
             return True
 
     if meeting.status == "active":
+        if max_active_minutes > 0:
+            anchor = as_utc(meeting.started_at) or as_utc(meeting.created_at) or current
+            if current >= anchor + timedelta(minutes=max_active_minutes):
+                meeting.status = "ended"
+                meeting.ended_at = current
+                meeting.updated_at = current
+                active_participants = db.scalars(
+                    select(Participant).where(
+                        Participant.meeting_id == meeting.id,
+                        Participant.status.in_(["joined", "waiting"]),
+                    )
+                ).all()
+                for p in active_participants:
+                    p.status = "left"
+                    p.left_at = current
+                    p.participant_token_hash = None
+                return True
+
         joined_count = _joined_participant_count(db, meeting.id)
         last_activity = as_utc(meeting.last_activity_at) or as_utc(meeting.created_at) or current
         if joined_count == 0 and current > last_activity + timedelta(hours=IDLE_EXPIRATION_HOURS):
@@ -109,6 +133,28 @@ def evaluate_meeting_lifecycle(db: Session, meeting: Meeting, now: datetime | No
             return True
 
     return False
+
+
+def end_expired_active_meetings(
+    db: Session,
+    max_active_minutes: int = DEFAULT_ACTIVE_MEETING_MAX_MINUTES,
+    now: datetime | None = None,
+) -> list[str]:
+    """End active meetings that exceeded max_active_minutes; return ended meeting codes."""
+    if max_active_minutes <= 0:
+        return []
+    current = now or utc_now()
+    active_meetings = db.scalars(
+        select(Meeting).where(Meeting.status == "active")
+    ).all()
+    ended_codes: list[str] = []
+    for meeting in active_meetings:
+        if evaluate_meeting_lifecycle(db, meeting, now=current, max_active_minutes=max_active_minutes):
+            if meeting.status == "ended":
+                ended_codes.append(meeting.meeting_code)
+    if ended_codes:
+        db.commit()
+    return ended_codes
 
 
 def _to_meeting_summary(db: Session, meeting: Meeting, settings: Settings) -> MeetingSummary:

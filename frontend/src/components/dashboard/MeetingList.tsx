@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Calendar, Check, Copy, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, RefreshCw, Trash2, Umbrella, Video } from "lucide-react";
 import type { MeetingSummary } from "@/types/meeting";
 import { formatLocalDateTime, formatMeetingCode, formatTimeRange } from "@/lib/formatters";
 import { hasHostSecret } from "@/lib/storage";
@@ -67,11 +67,11 @@ export function MeetingList({
 
   if (loading) {
     return (
-      <div className="space-y-3 p-5" aria-label="Loading meetings">
-        {[1, 2, 3].map((i) => (
+      <div className="space-y-2.5 p-4" aria-label="Loading meetings">
+        {[1, 2].map((i) => (
           <div
             key={i}
-            className="h-[74px] animate-pulse rounded-[10px] border border-[#E5E7EB] bg-[#F7F8FA]"
+            className="h-[68px] animate-pulse rounded-[10px] border border-[#EEF0F3] bg-[#F7F8FA]"
           />
         ))}
       </div>
@@ -80,8 +80,8 @@ export function MeetingList({
 
   if (error) {
     return (
-      <div className="p-5">
-        <div className="rounded-[12px] border border-[#FECACA] bg-[#FEF2F2] p-4 text-[13px] text-[#991B1B]">
+      <div className="p-4">
+        <div className="rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] p-4 text-[13px] text-[#991B1B]">
           <p className="font-medium">Unable to load meetings</p>
           <p className="mt-1 text-[#B91C1C]">{error}</p>
           <Button size="sm" variant="outline" onClick={onRetry} className="mt-3">
@@ -96,13 +96,15 @@ export function MeetingList({
   const isEmpty = upcoming.length === 0 && recent.length === 0;
   if (isEmpty) {
     return (
-      <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F2F4F7] text-[#68687B]">
-          <Calendar className="h-6 w-6" />
+      <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#F1F3FA] text-[#8B92B8]">
+          <Umbrella className="h-8 w-8" strokeWidth={1.6} />
         </span>
-        <p className="mt-3 text-[15px] font-medium text-[#131619]">No upcoming meetings</p>
-        <p className="mt-1 text-[13px] text-[#68687B]">
-          Start an instant meeting or schedule one for later.
+        <p className="mt-3 text-[13.5px] font-medium text-[#374151]">
+          No meetings scheduled
+        </p>
+        <p className="mt-1 text-[12px] text-[#6E7680]">
+          Start a new meeting or schedule one for later.
         </p>
         <Button size="sm" variant="secondary" onClick={onScheduleClick} className="mt-4">
           Schedule a meeting
@@ -123,33 +125,37 @@ export function MeetingList({
     return (
       <div
         key={meeting.id}
-        className="flex flex-col justify-between gap-3 rounded-[10px] border border-[#E5E7EB] bg-white p-3.5 transition-colors hover:bg-[#F7F8FA] sm:flex-row sm:items-center"
+        className="flex flex-col justify-between gap-2.5 rounded-[10px] border border-[#E5E7EB] bg-white px-3.5 py-3 transition-colors hover:bg-[#F7F8FA] sm:flex-row sm:items-center"
       >
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-[14px] font-semibold text-[#131619]">
+            <Video className="h-3.5 w-3.5 shrink-0 text-[#6E7680]" aria-hidden="true" />
+            <span className="truncate text-[13.5px] font-semibold text-[#1D1F23]">
               {meeting.title}
             </span>
             <StatusBadge status={meeting.status} />
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[#68687B]">
-            <span>
-              {meeting.meeting_type === "scheduled"
-                ? `${formatLocalDateTime(meeting.scheduled_start_at)} (${formatTimeRange(
-                    meeting.scheduled_start_at,
-                    meeting.duration_minutes
-                  )})`
-                : `Instant • ${formatLocalDateTime(meeting.created_at)}`}
-            </span>
-            {!isTerminal && (
-              <span className="tabular-nums font-medium">
-                ID: {formatMeetingCode(meeting.meeting_code)}
+          <div className="mt-1 pl-[22px] text-[12px] text-[#6E7680]">
+            {meeting.meeting_type === "scheduled" ? (
+              <span>
+                {formatLocalDateTime(meeting.scheduled_start_at)} ·{" "}
+                {formatTimeRange(meeting.scheduled_start_at, meeting.duration_minutes)}
               </span>
+            ) : (
+              <span>{formatLocalDateTime(meeting.created_at)}</span>
             )}
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-[#6E7680]">
+              <span>Host: {meeting.host_display_name}</span>
+              {!isTerminal && (
+                <span className="tabular-nums">
+                  · ID: {formatMeetingCode(meeting.meeting_code)}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 pl-[22px] sm:pl-0">
           {canJoin && (
             <Link
               href={
@@ -202,7 +208,7 @@ export function MeetingList({
               onClick={() => void handleDelete(meeting.meeting_code)}
               title="Delete meeting from history"
               aria-label={`Delete ${meeting.title}`}
-              className="text-[#68687B] hover:bg-[#FEF2F2] hover:text-[#E02828]"
+              className="text-[#6E7680] hover:bg-[#FEF2F2] hover:text-[#E02828]"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
@@ -213,24 +219,9 @@ export function MeetingList({
   };
 
   return (
-    <div className="max-h-[430px] space-y-5 overflow-y-auto p-5">
-      {upcoming.length > 0 && (
-        <section>
-          <h3 className="mb-2.5 text-[12px] font-semibold uppercase tracking-wider text-[#68687B]">
-            Upcoming ({upcoming.length})
-          </h3>
-          <div className="space-y-2.5">{upcoming.map(renderRow)}</div>
-        </section>
-      )}
-
-      {recent.length > 0 && (
-        <section>
-          <h3 className="mb-2.5 text-[12px] font-semibold uppercase tracking-wider text-[#68687B]">
-            Recent ({recent.length})
-          </h3>
-          <div className="space-y-2.5">{recent.slice(0, 8).map(renderRow)}</div>
-        </section>
-      )}
+    <div className="max-h-[380px] space-y-2.5 overflow-y-auto p-3.5">
+      {upcoming.map(renderRow)}
+      {recent.slice(0, 8).map(renderRow)}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { CalendarPlus, RefreshCw } from "lucide-react";
+import { CalendarPlus, RefreshCw, Search } from "lucide-react";
 import { clsx } from "clsx";
 import {
   ApiClientError,
@@ -23,6 +23,7 @@ export default function MeetingsPage() {
   const [upcoming, setUpcoming] = useState<MeetingSummary[]>([]);
   const [recent, setRecent] = useState<MeetingSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,12 +48,31 @@ export default function MeetingsPage() {
   }, []);
 
   useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) setSearchQuery(q);
     fetchAll();
   }, [fetchAll]);
 
-  const activeList = tab === "upcoming" ? upcoming : recent;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filterByQuery = (list: MeetingSummary[]) => {
+    if (!normalizedQuery) return list;
+    return list.filter((m) => {
+      const isTerminal =
+        m.status === "ended" || m.status === "expired" || m.status === "cancelled";
+      return (
+        m.title.toLowerCase().includes(normalizedQuery) ||
+        m.host_display_name.toLowerCase().includes(normalizedQuery) ||
+        (!isTerminal && m.meeting_code.includes(normalizedQuery.replace(/\s+/g, "")))
+      );
+    });
+  };
+  const filteredUpcoming = filterByQuery(upcoming);
+  const filteredRecent = filterByQuery(recent);
+  const activeList = tab === "upcoming" ? filteredUpcoming : filteredRecent;
   const selectedMeeting =
-    [...upcoming, ...recent].find((m) => m.id === selectedId) ?? activeList[0] ?? null;
+    [...filteredUpcoming, ...filteredRecent].find((m) => m.id === selectedId) ??
+    activeList[0] ??
+    null;
 
   const handleCancel = async (meetingCode: string) => {
     await cancelScheduledMeeting(meetingCode, getHostSecret(meetingCode));
@@ -99,7 +119,7 @@ export default function MeetingsPage() {
                     : "text-[#68687B] hover:text-[#131619]"
                 )}
               >
-                Upcoming ({upcoming.length})
+                Upcoming ({filteredUpcoming.length})
               </button>
               <button
                 type="button"
@@ -111,8 +131,20 @@ export default function MeetingsPage() {
                     : "text-[#68687B] hover:text-[#131619]"
                 )}
               >
-                Recent ({recent.length})
+                Recent ({filteredRecent.length})
               </button>
+            </div>
+
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#68687B]" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search meetings"
+                aria-label="Search meetings"
+                className="h-[34px] w-full rounded-[8px] border border-[#D1D5DB] bg-white pl-8 pr-3 text-[13px] text-[#131619] placeholder:text-[#8A9099] focus:border-[#0E72ED] focus:outline-none"
+              />
             </div>
 
             {loading ? (

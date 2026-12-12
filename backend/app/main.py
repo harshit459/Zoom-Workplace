@@ -24,9 +24,46 @@ from app.routers.livekit_webhook import router as livekit_webhook_router
 from app.routers.meetings import router as meetings_router
 from app.routers.ws import router as ws_router
 from app.services import media_reconciler
-from app.services.meeting_service import reconcile_stale_participants
+from app.services.meeting_service import (
+    end_expired_active_meetings,
+    reconcile_stale_participants,
+)
 
 logger = logging.getLogger(__name__)
+
+
+async def _run_meeting_expiry_sweep(
+    settings: Settings,
+    session_local,
+    room_manager: RoomManager,
+) -> None:
+    """Periodically auto-end active meetings that exceeded default_meeting_max_duration_minutes."""
+    interval = settings.meeting_expiry_sweep_interval_seconds
+    max_minutes = settings.default_meeting_max_duration_minutes
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            with session_local() as db:
+                ended_codes = end_expired_active_meetings(db, max_active_minutes=max_minutes)
+            for code in ended_codes:
+                logger.info("Auto-ended meeting %s after %s minutes", code, max_minutes)
+                await room_manager.broadcast(
+                    code,
+                    {
+                        "type": "meeting_ended",
+                        "meeting_code": code,
+                        "ended_by": f"System ({max_minutes}-minute limit reached)",
+                    },
+                )
+                await room_manager.close_room(
+                    code,
+                    code=4010,
+                    reason="Meeting ended: maximum duration reached",
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Meeting expiry sweep failed")
 
 
 @asynccontextmanager
@@ -36,6 +73,10 @@ async def lifespan(app: FastAPI):
     init_db(app.state.engine)
     with app.state.session_local() as db:
         reconcile_stale_participants(db)
+        if settings.default_meeting_max_duration_minutes > 0:
+            end_expired_active_meetings(
+                db, max_active_minutes=settings.default_meeting_max_duration_minutes
+            )
     # Compare this fingerprint across instances: all must share one SESSION_TOKEN_SECRET.
     logger.info("Session token secret fingerprint: %s", settings.session_secret_fingerprint)
 
@@ -46,9 +87,24 @@ async def lifespan(app: FastAPI):
             name="livekit-reconciler",
         )
     app.state.reconciler_task = reconciler
+
+    expiry_sweep: asyncio.Task[None] | None = None
+    if (
+        settings.default_meeting_max_duration_minutes > 0
+        and settings.meeting_expiry_sweep_interval_seconds > 0
+    ):
+        expiry_sweep = asyncio.create_task(
+            _run_meeting_expiry_sweep(settings, app.state.session_local, app.state.room_manager),
+            name="meeting-expiry-sweep",
+        )
+    app.state.expiry_sweep_task = expiry_sweep
     try:
         yield
     finally:
+        if expiry_sweep is not None:
+            expiry_sweep.cancel()
+            with suppress(asyncio.CancelledError):
+                await expiry_sweep
         if reconciler is not None:
             reconciler.cancel()
             with suppress(asyncio.CancelledError):

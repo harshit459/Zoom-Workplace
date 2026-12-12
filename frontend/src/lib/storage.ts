@@ -148,6 +148,18 @@ export function getStoredDisplayName(): string {
   }
 }
 
+export function getGlobalDisplayName(): string {
+  if (typeof window === "undefined") return "Guest";
+  try {
+    const val = window.localStorage.getItem(DISPLAY_NAME_KEY);
+    if (val && val.trim()) return val.trim();
+    const tabVal = window.sessionStorage.getItem(TAB_DISPLAY_NAME_KEY);
+    return tabVal && tabVal.trim() ? tabVal.trim() : "Guest";
+  } catch {
+    return "Guest";
+  }
+}
+
 export function setStoredDisplayName(name: string, scope: "global" | "tab" = "global"): string {
   const cleaned = name.trim().slice(0, 60) || "Guest";
   if (typeof window !== "undefined") {

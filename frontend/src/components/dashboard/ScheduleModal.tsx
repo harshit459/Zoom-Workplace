@@ -570,18 +570,13 @@ export function ScheduleModal({
         aria-label="Schedule Meeting"
         className="flex max-h-[90vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_16px_48px_rgba(0,0,0,0.18)]"
       >
-        <div className="flex h-[46px] shrink-0 items-center justify-between border-b border-[#E5E7EB] px-4">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-[5px] bg-[#0E72ED] text-[10px] font-bold text-white">
-              Z
-            </span>
-            <h2 className="text-[14px] font-semibold text-[#131619]">Schedule Meeting</h2>
-          </div>
+        <div className="flex shrink-0 items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
+          <h2 className="text-[18px] font-semibold text-[#131619]">Schedule Meeting</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close schedule dialog"
-            className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[#68687B] hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#68687B] hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

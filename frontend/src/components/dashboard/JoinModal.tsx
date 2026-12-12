@@ -85,28 +85,22 @@ export function JoinModal({ open, onClose }: JoinModalProps) {
         aria-label="Join meeting"
         className="w-full max-w-[448px] overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_16px_48px_rgba(0,0,0,0.18)]"
       >
-        {/* Zoom Workplace window header */}
-        <div className="flex h-[44px] items-center justify-between px-4">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-[5px] bg-[#0E72ED] text-[10px] font-bold text-white">
-              Z
-            </span>
-            <span className="text-[13px] font-normal text-[#68687B]">Zoom Workplace</span>
-          </div>
+        {/* Web modal header */}
+        <div className="flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
+          <h2 className="text-[18px] font-semibold tracking-tight text-[#131619]">
+            Join meeting
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close join dialog"
-            className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[#68687B] transition-colors hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#68687B] transition-colors hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="px-7 pb-6 pt-3">
-          <h2 className="text-[22px] font-bold tracking-tight text-[#131619]">
-            Join meeting
-          </h2>
+        <form onSubmit={handleSubmit} className="px-6 py-5">
 
           <div className="mt-5 space-y-3.5">
             <div className="relative">

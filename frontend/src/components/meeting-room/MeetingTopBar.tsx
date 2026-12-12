@@ -12,6 +12,10 @@ interface MeetingTopBarProps {
   meeting: MeetingSummary;
   viewMode: RoomViewMode;
   onChangeViewMode: (mode: RoomViewMode) => void;
+  showSelfView?: boolean;
+  hideNonVideo?: boolean;
+  onToggleShowSelfView?: () => void;
+  onToggleHideNonVideo?: () => void;
   livekitEnabled: boolean;
   socketStatus: SocketStatus;
 }
@@ -20,13 +24,19 @@ export function MeetingTopBar({
   meeting,
   viewMode,
   onChangeViewMode,
+  showSelfView = true,
+  hideNonVideo = false,
+  onToggleShowSelfView,
+  onToggleHideNonVideo,
   livekitEnabled,
   socketStatus,
 }: MeetingTopBarProps) {
   const [infoOpen, setInfoOpen] = useState(false);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -35,15 +45,29 @@ export function MeetingTopBar({
   }, []);
 
   useEffect(() => {
-    if (!infoOpen) return;
+    if (!infoOpen && !viewMenuOpen) return;
     const onOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (popoverRef.current && !popoverRef.current.contains(target)) {
         setInfoOpen(false);
+      }
+      if (viewMenuRef.current && !viewMenuRef.current.contains(target)) {
+        setViewMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setInfoOpen(false);
+        setViewMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
-  }, [infoOpen]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [infoOpen, viewMenuOpen]);
 
   const inviteUrl =
     typeof window !== "undefined"
@@ -151,51 +175,143 @@ export function MeetingTopBar({
         )}
       </div>
 
-      {/* Right: View Switcher & Fullscreen */}
+      {/* Right: Zoom Web View Dropdown & Fullscreen */}
       <div className="flex items-center gap-2">
-        <div className="flex items-center rounded-[8px] bg-[#1C1F24] p-0.5 border border-[#2D3138]">
+        <div className="relative" ref={viewMenuRef}>
           <button
             type="button"
-            aria-label="Gallery view"
-            aria-pressed={viewMode === "gallery"}
-            onClick={() => onChangeViewMode("gallery")}
-            className={`flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
-              viewMode === "gallery"
-                ? "bg-[#2D3138] text-white"
-                : "text-[#A0A6B1] hover:text-white"
+            onClick={() => setViewMenuOpen((prev) => !prev)}
+            aria-label="View options"
+            aria-expanded={viewMenuOpen}
+            aria-haspopup="menu"
+            className={`flex h-8 items-center gap-1.5 rounded-[8px] border border-[#2D3138] px-2.5 text-[12px] font-medium transition-colors cursor-pointer ${
+              viewMenuOpen ? "bg-[#2D3138] text-white" : "bg-[#1C1F24] text-[#E5E7EB] hover:bg-[#2D3138]"
             }`}
           >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Gallery</span>
+            {viewMode === "gallery" ? (
+              <LayoutGrid className="h-3.5 w-3.5" />
+            ) : (
+              <SquareUser className="h-3.5 w-3.5" />
+            )}
+            <span>View</span>
           </button>
-          <button
-            type="button"
-            aria-label="Speaker view"
-            aria-pressed={viewMode === "speaker"}
-            onClick={() => onChangeViewMode("speaker")}
-            className={`flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
-              viewMode === "speaker"
-                ? "bg-[#2D3138] text-white"
-                : "text-[#A0A6B1] hover:text-white"
-            }`}
-          >
-            <SquareUser className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Speaker</span>
-          </button>
-        </div>
 
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-          className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-[#1C1F24] text-[#A0A6B1] transition-colors hover:bg-[#2D3138] hover:text-white cursor-pointer"
-        >
-          {isFullscreen ? (
-            <Minimize2 className="h-4 w-4" />
-          ) : (
-            <Maximize2 className="h-4 w-4" />
+          {viewMenuOpen && (
+            <div
+              role="menu"
+              aria-label="View options"
+              className="absolute right-0 top-10 z-40 w-[232px] rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 text-[12px] text-[#E5E7EB] shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+            >
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={viewMode === "speaker"}
+                onClick={() => {
+                  onChangeViewMode("speaker");
+                  setViewMenuOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[#2D3138] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <SquareUser className="h-3.5 w-3.5 text-[#A0A6B1]" />
+                  Speaker View
+                </span>
+                <Check
+                  className={`h-3.5 w-3.5 text-[#2D8CFF] ${
+                    viewMode === "speaker" ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={viewMode === "gallery"}
+                onClick={() => {
+                  onChangeViewMode("gallery");
+                  setViewMenuOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[#2D3138] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <LayoutGrid className="h-3.5 w-3.5 text-[#A0A6B1]" />
+                  Gallery View
+                </span>
+                <Check
+                  className={`h-3.5 w-3.5 text-[#2D8CFF] ${
+                    viewMode === "gallery" ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              </button>
+
+              {(onToggleShowSelfView || onToggleHideNonVideo) && (
+                <>
+                  <div className="my-1 border-t border-[#2D3138]" />
+                  {onToggleShowSelfView && (
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={!showSelfView}
+                      onClick={() => {
+                        onToggleShowSelfView();
+                        setViewMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[#2D3138] cursor-pointer"
+                    >
+                      <span>Hide Self View</span>
+                      <Check
+                        className={`h-3.5 w-3.5 text-[#2D8CFF] ${
+                          !showSelfView ? "opacity-100" : "opacity-0"
+                        }`}
+                      />
+                    </button>
+                  )}
+                  {onToggleHideNonVideo && (
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={hideNonVideo}
+                      onClick={() => {
+                        onToggleHideNonVideo();
+                        setViewMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[#2D3138] cursor-pointer"
+                    >
+                      <span>Hide Non-video Participants</span>
+                      <Check
+                        className={`h-3.5 w-3.5 text-[#2D8CFF] ${
+                          hideNonVideo ? "opacity-100" : "opacity-0"
+                        }`}
+                      />
+                    </button>
+                  )}
+                </>
+              )}
+
+              <div className="my-1 border-t border-[#2D3138]" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setViewMenuOpen(false);
+                  void toggleFullscreen();
+                }}
+                className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left hover:bg-[#2D3138] cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5 text-[#A0A6B1]" />
+                    Exit Fullscreen
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5 text-[#A0A6B1]" />
+                    Fullscreen
+                  </>
+                )}
+              </button>
+            </div>
           )}
-        </button>
+        </div>
       </div>
     </header>
   );

@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Track } from "livekit-client";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Users } from "lucide-react";
 import type { ScreenShareInfo } from "@/hooks/useLiveKitRoom";
 import type { ParticipantPublic } from "@/types/meeting";
 import { ParticipantTile } from "@/components/meeting-room/ParticipantTile";
+
+export const MAX_VISIBLE_GALLERY_TILES = 11;
 
 export interface GalleryLayout {
   pageSize: number;
@@ -13,18 +15,53 @@ export interface GalleryLayout {
 }
 
 /**
- * Compute balanced Gallery pagination and column count for 1..16+ participants
- * across desktop/laptop (max 9/page) and mobile (max 4/page) viewports.
+ * Compute balanced Gallery column count implementing the 11 + 1 overflow rule:
+ * - Up to 11 participants: all shown normally (no overflow tile).
+ * - 12+ participants: 11 actual participant tiles + 1 overflow tile (12 slots total).
  */
 export function computeGalleryLayout(
-  visibleCount: number,
+  totalSlotCount: number,
   isMobile: boolean
 ): GalleryLayout {
-  const pageSize = isMobile ? 4 : 9;
-  if (visibleCount <= 1) return { pageSize, cols: 1 };
-  if (visibleCount === 2) return { pageSize, cols: isMobile ? 1 : 2 };
-  if (visibleCount <= 4) return { pageSize, cols: 2 };
-  return { pageSize, cols: isMobile ? 2 : 3 };
+  const pageSize = MAX_VISIBLE_GALLERY_TILES;
+  if (totalSlotCount <= 1) return { pageSize, cols: 1 };
+  if (totalSlotCount === 2) return { pageSize, cols: isMobile ? 1 : 2 };
+  if (totalSlotCount <= 4) return { pageSize, cols: 2 };
+  if (totalSlotCount <= 6) return { pageSize, cols: isMobile ? 2 : 3 };
+  return { pageSize, cols: isMobile ? 2 : 4 };
+}
+
+/**
+ * Select the visible gallery slice (max 11) and overflow count while:
+ * - Preserving relative order (raised hands already prioritized)
+ * - Always keeping selfId visible on the first gallery page when present
+ * - Deduplicating by participant ID
+ */
+export function selectGallerySlice(
+  orderedParticipants: ParticipantPublic[],
+  selfId: string
+): { visible: ParticipantPublic[]; overflowCount: number } {
+  const seen = new Set<string>();
+  const unique: ParticipantPublic[] = [];
+  for (const p of orderedParticipants) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    unique.push(p);
+  }
+
+  if (unique.length <= MAX_VISIBLE_GALLERY_TILES) {
+    return { visible: unique, overflowCount: 0 };
+  }
+
+  const visible = unique.slice(0, MAX_VISIBLE_GALLERY_TILES);
+  const selfIdx = unique.findIndex((p) => p.id === selfId);
+  if (selfIdx >= MAX_VISIBLE_GALLERY_TILES) {
+    visible[MAX_VISIBLE_GALLERY_TILES - 1] = unique[selfIdx];
+  }
+  return {
+    visible,
+    overflowCount: unique.length - MAX_VISIBLE_GALLERY_TILES,
+  };
 }
 
 interface VideoGridProps {
@@ -36,6 +73,7 @@ interface VideoGridProps {
   pinnedParticipantId?: string | null;
   raisedHandIds?: Set<string>;
   onTogglePin?: (participantId: string) => void;
+  onOpenParticipants?: () => void;
   activeSpeakerIds: Set<string>;
   videoTracksByIdentity: Map<string, Track>;
   screenShare: ScreenShareInfo | null;
@@ -50,12 +88,12 @@ export function VideoGrid({
   pinnedParticipantId = null,
   raisedHandIds,
   onTogglePin,
+  onOpenParticipants,
   activeSpeakerIds,
   videoTracksByIdentity,
   screenShare,
 }: VideoGridProps) {
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [page, setPage] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -90,16 +128,6 @@ export function VideoGrid({
         ]
       : unsortedDisplayed;
 
-  const pageSize = isMobile ? 4 : 9;
-  const totalPages = Math.max(1, Math.ceil(displayedParticipants.length / pageSize));
-  const safePage = Math.min(page, totalPages - 1);
-
-  useEffect(() => {
-    if (page !== safePage) {
-      setPage(safePage);
-    }
-  }, [page, safePage]);
-
   if (screenShare) {
     return (
       <div className="flex h-full w-full flex-col gap-3 p-3 sm:p-4">
@@ -115,22 +143,31 @@ export function VideoGrid({
           </span>
         </div>
 
-        <div className="flex h-[116px] shrink-0 gap-2.5 overflow-x-auto pb-1">
-          {participants.map((p) => (
-            <div key={p.id} className="h-full w-[180px] shrink-0">
-              <ParticipantTile
-                participant={p}
-                isSelf={p.id === selfId}
-                isActiveSpeaker={activeSpeakerIds.has(p.id)}
-                videoTrack={videoTracksByIdentity.get(p.id)}
-                compact
-                mirrorSelf={mirrorSelf}
-                isPinned={pinnedParticipantId === p.id}
-                isHandRaised={Boolean(raisedHandIds?.has(p.id))}
-                onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
-              />
-            </div>
-          ))}
+        <div className="flex w-full shrink-0 justify-center">
+          <div
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+            className="no-scrollbar flex h-[116px] w-fit max-w-full gap-2.5 overflow-x-auto overflow-y-hidden scroll-smooth"
+          >
+            {participants.map((p) => (
+              <div key={p.id} className="h-full w-[180px] shrink-0">
+                <ParticipantTile
+                  participant={p}
+                  isSelf={p.id === selfId}
+                  isActiveSpeaker={activeSpeakerIds.has(p.id)}
+                  videoTrack={videoTracksByIdentity.get(p.id)}
+                  compact
+                  mirrorSelf={mirrorSelf}
+                  isPinned={pinnedParticipantId === p.id}
+                  isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+                  onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -145,22 +182,31 @@ export function VideoGrid({
     return (
       <div className="flex h-full w-full flex-col gap-3 p-3 sm:p-4">
         {others.length > 0 && (
-          <div className="flex h-[112px] shrink-0 justify-center gap-2.5 overflow-x-auto pb-1">
-            {others.map((p) => (
-              <div key={p.id} className="h-full w-[196px] shrink-0">
-                <ParticipantTile
-                  participant={p}
-                  isSelf={p.id === selfId}
-                  isActiveSpeaker={activeSpeakerIds.has(p.id)}
-                  videoTrack={videoTracksByIdentity.get(p.id)}
-                  compact
-                  mirrorSelf={mirrorSelf}
-                  isPinned={false}
-                  isHandRaised={Boolean(raisedHandIds?.has(p.id))}
-                  onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
-                />
-              </div>
-            ))}
+          <div className="flex w-full shrink-0 justify-center">
+            <div
+              onWheel={(e) => {
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                  e.currentTarget.scrollLeft += e.deltaY;
+                }
+              }}
+              className="no-scrollbar flex h-[112px] w-fit max-w-full gap-2.5 overflow-x-auto overflow-y-hidden scroll-smooth"
+            >
+              {others.map((p) => (
+                <div key={p.id} className="h-full w-[196px] shrink-0">
+                  <ParticipantTile
+                    participant={p}
+                    isSelf={p.id === selfId}
+                    isActiveSpeaker={activeSpeakerIds.has(p.id)}
+                    videoTrack={videoTracksByIdentity.get(p.id)}
+                    compact
+                    mirrorSelf={mirrorSelf}
+                    isPinned={false}
+                    isHandRaised={Boolean(raisedHandIds?.has(p.id))}
+                    onTogglePin={onTogglePin ? () => onTogglePin(p.id) : undefined}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         )}
         <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -182,42 +228,49 @@ export function VideoGrid({
     );
   }
 
-  const startIdx = safePage * pageSize;
-  const visibleParticipants = displayedParticipants.slice(startIdx, startIdx + pageSize);
-  const { cols } = computeGalleryLayout(visibleParticipants.length, isMobile);
+  const { visible: visibleParticipants, overflowCount } = selectGallerySlice(
+    displayedParticipants,
+    selfId
+  );
+  const totalSlotCount = visibleParticipants.length + (overflowCount > 0 ? 1 : 0);
+  const { cols } = computeGalleryLayout(totalSlotCount, isMobile);
 
-  // Use flex-wrap centered rows so partial rows (e.g. 3, 5, 8) stay centered without awkward empty gaps
+  // Use responsive centered flex-wrap rows so partial rows stay balanced with zero empty gaps
   const tileWidthClass =
     cols === 1
       ? "w-full max-w-[960px]"
       : cols === 2
         ? "w-[calc(50%-6px)] max-w-[600px]"
-        : "w-[calc(33.333%-8px)] max-w-[440px]";
+        : cols === 3
+          ? "w-[calc(33.333%-8px)] max-w-[440px]"
+          : "w-[calc(25%-9px)] max-w-[340px]";
 
-  const rows = Math.max(1, Math.ceil(visibleParticipants.length / cols));
+  const rows = Math.max(1, Math.ceil(totalSlotCount / cols));
   const tileHeightClass =
-    rows === 1
-      ? cols === 1
-        ? "max-h-full"
-        : "h-full max-h-[620px]"
-      : rows === 2
-        ? "h-[calc(50%-6px)] max-h-[340px]"
-        : "h-[calc(33.333%-8px)] max-h-[240px]";
+    isMobile && rows > 2
+      ? "min-h-[112px]"
+      : rows === 1
+        ? cols === 1
+          ? "max-h-full"
+          : "h-full max-h-[620px]"
+        : rows === 2
+          ? "h-[calc(50%-6px)] max-h-[340px]"
+          : "h-[calc(33.333%-8px)] max-h-[240px]";
 
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center p-3 sm:p-4">
+    <div className="relative flex h-full w-full flex-col items-center justify-center overflow-y-auto p-3 sm:overflow-hidden sm:p-4">
       <div className="flex h-full w-full flex-wrap content-center items-center justify-center gap-2.5 sm:gap-3">
         {visibleParticipants.map((p) => (
           <div
             key={p.id}
-            className={`${tileWidthClass} ${tileHeightClass} min-h-[120px] aspect-video`}
+            className={`${tileWidthClass} ${tileHeightClass} min-h-[104px] aspect-video`}
           >
             <ParticipantTile
               participant={p}
               isSelf={p.id === selfId}
               isActiveSpeaker={activeSpeakerIds.has(p.id)}
               videoTrack={videoTracksByIdentity.get(p.id)}
-              compact={visibleParticipants.length >= 5}
+              compact={totalSlotCount >= 5}
               mirrorSelf={mirrorSelf}
               isPinned={pinnedParticipantId === p.id}
               isHandRaised={Boolean(raisedHandIds?.has(p.id))}
@@ -225,33 +278,24 @@ export function VideoGrid({
             />
           </div>
         ))}
-      </div>
 
-      {totalPages > 1 && (
-        <div className="mt-2 flex shrink-0 items-center gap-2 rounded-[8px] border border-[#2D3138] bg-[#1C1F24] px-2.5 py-1 text-[12px] text-white">
+        {overflowCount > 0 && (
           <button
             type="button"
-            aria-label="Previous gallery page"
-            disabled={safePage === 0}
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-            className="flex h-6 w-6 items-center justify-center rounded hover:bg-[#2D3138] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+            onClick={() => onOpenParticipants?.()}
+            aria-label={`View ${overflowCount} more ${overflowCount === 1 ? "participant" : "participants"} in participants panel`}
+            className={`${tileWidthClass} ${tileHeightClass} min-h-[104px] aspect-video flex flex-col items-center justify-center gap-1.5 rounded-[8px] border border-[#3A3F47] bg-[#22252A] text-white transition-colors hover:border-[#60A5FA]/60 hover:bg-[#2D3138] focus:outline-none focus:ring-2 focus:ring-[#0E72ED] cursor-pointer`}
           >
-            <ChevronLeft className="h-4 w-4" />
+            <Users className="h-5 w-5 text-[#A0A6B1]" aria-hidden="true" />
+            <span className="tabular-nums text-[24px] font-semibold leading-none text-white sm:text-[28px]">
+              +{overflowCount}
+            </span>
+            <span className="text-[12px] font-medium text-[#A0A6B1]">
+              {overflowCount === 1 ? "more participant" : "more participants"}
+            </span>
           </button>
-          <span className="tabular-nums font-medium text-[#D1D5DB]">
-            {safePage + 1} / {totalPages}
-          </span>
-          <button
-            type="button"
-            aria-label="Next gallery page"
-            disabled={safePage >= totalPages - 1}
-            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-            className="flex h-6 w-6 items-center justify-center rounded hover:bg-[#2D3138] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

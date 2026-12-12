@@ -26,6 +26,7 @@ import type {
   ParticipantPublic,
   UpdateMeetingSettingsRequest,
 } from "@/types/meeting";
+import { AppShell } from "@/components/layout/AppShell";
 import { ControlToolbar } from "@/components/meeting-room/ControlToolbar";
 import { ChatPanel } from "@/components/meeting-room/ChatPanel";
 import { InviteModal } from "@/components/meeting-room/InviteModal";
@@ -629,11 +630,16 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#131619] text-white">
+    <AppShell>
+      <div className="flex h-[calc(100vh-56px-56px)] w-full flex-col overflow-hidden bg-[#131619] text-white md:h-[calc(100vh-74px)] md:rounded-[12px]">
       <MeetingTopBar
         meeting={meeting}
         viewMode={viewMode}
         onChangeViewMode={setViewMode}
+        showSelfView={showSelfView}
+        hideNonVideo={hideNonVideo}
+        onToggleShowSelfView={() => setShowSelfView((prev) => !prev)}
+        onToggleHideNonVideo={() => setHideNonVideo((prev) => !prev)}
         livekitEnabled={session.livekit.enabled}
         socketStatus={socketStatus}
       />
@@ -711,6 +717,10 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
               pinnedParticipantId={pinnedParticipantId}
               raisedHandIds={raisedHandIds}
               onTogglePin={handleTogglePin}
+              onOpenParticipants={() => {
+                setParticipantsOpen(true);
+                setChatOpen(false);
+              }}
               activeSpeakerIds={livekit.activeSpeakerIds}
               videoTracksByIdentity={livekit.videoTracksByIdentity}
               screenShare={livekit.screenShare}
@@ -725,6 +735,10 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
               pinnedParticipantId={pinnedParticipantId}
               raisedHandIds={raisedHandIds}
               onTogglePin={handleTogglePin}
+              onOpenParticipants={() => {
+                setParticipantsOpen(true);
+                setChatOpen(false);
+              }}
               activeSpeakerIds={livekit.activeSpeakerIds}
               videoTracksByIdentity={livekit.videoTracksByIdentity}
               screenShare={livekit.screenShare}
@@ -892,6 +906,7 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
         onLeaveMeeting={handleLeaveMeeting}
         onEndMeetingForAll={handleEndMeetingForAll}
       />
-    </div>
+      </div>
+    </AppShell>
   );
 }

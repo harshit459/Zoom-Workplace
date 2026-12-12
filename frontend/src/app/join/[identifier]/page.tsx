@@ -13,7 +13,6 @@ import {
   Sparkles,
   Video,
   VideoOff,
-  X,
 } from "lucide-react";
 import { ApiClientError, joinMeeting, lookupMeeting } from "@/lib/api";
 import { formatLocalDateTime, formatMeetingCode, getInitials } from "@/lib/formatters";
@@ -331,43 +330,37 @@ export default function PreJoinPage({
   const joiningAsHost = hostMode && hasHostSecret(lookup.meeting_code);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F2F4F7] p-3 sm:p-6">
-      <form
-        onSubmit={handleJoin}
-        className="w-full max-w-[780px] overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)]"
-      >
-        {/* Zoom-style window header */}
-        <div className="flex h-[44px] items-center justify-between px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-[#0E72ED] text-[10px] font-bold text-white">
-              Z
-            </span>
-            <h1 className="truncate text-[13px] font-medium text-[#131619]">
-              {lookup.title}
-            </h1>
-            <StatusBadge status={lookup.status} />
+    <AppShell>
+      <div className="mx-auto max-w-[820px] px-4 py-6 md:py-10">
+        <form
+          onSubmit={handleJoin}
+          className="overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_4px_20px_rgba(0,0,0,0.05)]"
+        >
+          {/* Web Pre-Join Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] px-5 py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <h1 className="truncate text-[16px] font-semibold text-[#131619]">
+                {lookup.title}
+              </h1>
+              <StatusBadge status={lookup.status} />
+            </div>
+            <div className="flex items-center gap-2">
+              {canResumeAsHost && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setHostMode(true)}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#0E72ED]" />
+                  Resume as Host
+                </Button>
+              )}
+              <Link href="/" className={buttonClassNames({ size: "sm", variant: "ghost" })}>
+                Cancel
+              </Link>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {canResumeAsHost && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setHostMode(true)}
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#0E72ED]" />
-                Resume as Host
-              </Button>
-            )}
-            <Link
-              href="/"
-              aria-label="Close preview"
-              className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[#68687B] transition-colors hover:bg-[#F2F4F7] hover:text-[#131619]"
-            >
-              <X className="h-4 w-4" />
-            </Link>
-          </div>
-        </div>
 
         {/* Large 16:9 dark preview matching Zoom Workplace */}
         <div className="px-4 pb-3 pt-1">
@@ -541,7 +534,8 @@ export default function PreJoinPage({
                   : "Join"}
           </Button>
         </div>
-      </form>
-    </div>
+        </form>
+      </div>
+    </AppShell>
   );
 }

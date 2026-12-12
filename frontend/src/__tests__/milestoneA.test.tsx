@@ -112,37 +112,68 @@ describe("Milestone A regression suite", () => {
     expect(fakeTrack.detach).toHaveBeenCalledTimes(1);
   });
 
-  it("computes balanced gallery layouts for 1, 2, 3, 4, 5, 8, 12, 16 participants and paginates", () => {
-    expect(computeGalleryLayout(1, false)).toEqual({ pageSize: 9, cols: 1 });
-    expect(computeGalleryLayout(2, false)).toEqual({ pageSize: 9, cols: 2 });
-    expect(computeGalleryLayout(3, false)).toEqual({ pageSize: 9, cols: 2 });
-    expect(computeGalleryLayout(4, false)).toEqual({ pageSize: 9, cols: 2 });
-    expect(computeGalleryLayout(5, false)).toEqual({ pageSize: 9, cols: 3 });
-    expect(computeGalleryLayout(8, false)).toEqual({ pageSize: 9, cols: 3 });
+  it("enforces 11 + 1 gallery overflow rule for 1, 11, 12, 15, 25, and 50 participants and opens Participants panel", () => {
+    expect(computeGalleryLayout(1, false)).toEqual({ pageSize: 11, cols: 1 });
+    expect(computeGalleryLayout(2, false)).toEqual({ pageSize: 11, cols: 2 });
+    expect(computeGalleryLayout(4, false)).toEqual({ pageSize: 11, cols: 2 });
+    expect(computeGalleryLayout(6, false)).toEqual({ pageSize: 11, cols: 3 });
+    expect(computeGalleryLayout(12, false)).toEqual({ pageSize: 11, cols: 4 });
+    expect(computeGalleryLayout(12, true)).toEqual({ pageSize: 11, cols: 2 });
 
-    // 16 participants on desktop -> 9 on page 1, 7 on page 2
-    const participants16 = makeParticipants(16);
-    render(
+    // 11 participants -> all 11 shown, NO overflow tile
+    const { rerender } = render(
       <VideoGrid
-        participants={participants16}
+        participants={makeParticipants(11)}
         selfId="p-1"
         activeSpeakerIds={new Set()}
         videoTracksByIdentity={new Map()}
         screenShare={null}
       />
     );
+    expect(screen.getByText("User 11")).toBeTruthy();
+    expect(screen.queryByText(/more participant/i)).toBeNull();
 
-    expect(screen.getByText("1 / 2")).toBeTruthy();
-    expect(screen.getByText("User 1 (You)")).toBeTruthy();
-    expect(screen.queryByText("User 10")).toBeNull();
+    // 12 participants -> 11 + "+1 more participant"
+    const onOpenParticipants = vi.fn();
+    rerender(
+      <VideoGrid
+        participants={makeParticipants(12)}
+        selfId="p-1"
+        onOpenParticipants={onOpenParticipants}
+        activeSpeakerIds={new Set()}
+        videoTracksByIdentity={new Map()}
+        screenShare={null}
+      />
+    );
+    expect(screen.getByText("+1")).toBeTruthy();
+    expect(screen.getByText("more participant")).toBeTruthy();
+    expect(screen.queryByText("User 12")).toBeNull();
 
+    // Clicking overflow tile opens Participants panel
     act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /Next gallery page/i }));
+      fireEvent.click(screen.getByRole("button", { name: /View 1 more participant/i }));
     });
+    expect(onOpenParticipants).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByText("2 / 2")).toBeTruthy();
-    expect(screen.getByText("User 10")).toBeTruthy();
-    expect(screen.getByText("User 16")).toBeTruthy();
+    // 15, 25, 50 participants -> +4, +14, +39 while keeping selfId ("User 20") visible!
+    for (const [count, expectedOverflow] of [
+      [15, "+4"],
+      [25, "+14"],
+      [50, "+39"],
+    ] as const) {
+      rerender(
+        <VideoGrid
+          participants={makeParticipants(count)}
+          selfId="p-15"
+          activeSpeakerIds={new Set()}
+          videoTracksByIdentity={new Map()}
+          screenShare={null}
+        />
+      );
+      expect(screen.getByText(expectedOverflow)).toBeTruthy();
+      expect(screen.getByText("more participants")).toBeTruthy();
+      expect(screen.getByText("User 15 (You)")).toBeTruthy();
+    }
   });
 
   it("resolves ensureUniqueTabSession asynchronously, handles rapid simultaneous tabs, and handles missing BroadcastChannel", async () => {
