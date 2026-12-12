@@ -1,0 +1,16 @@
+# Python & Backend artifacts
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+app.db
+app.db-wal
+app.db-shm
+.env
+
+# Frontend artifacts
+node_modules/
+.next/
+out/
+.env.local
+*.tsbuildinfo
