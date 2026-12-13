@@ -1,11 +1,5 @@
-import { use } from "react";
-import { MeetingRoom } from "@/components/meeting-room/MeetingRoom";
-
-export default function RoomPage({
-  params,
-}: {
-  params: Promise<{ meetingCode: string }>;
-}) {
-  const { meetingCode } = use(params);
-  return <MeetingRoom meetingCode={decodeURIComponent(meetingCode)} />;
+export default function RoomPage() {
+  // Rendered persistently by PersistentMeetingHost in RootLayout so navigating
+  // to other pages minimizes the live meeting into a Picture-in-Picture window.
+  return null;
 }

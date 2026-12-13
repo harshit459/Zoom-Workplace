@@ -167,7 +167,7 @@ export function HostControls({
         <div
           role="dialog"
           aria-label="Host tools"
-          className="absolute bottom-[62px] right-0 sm:left-1/2 sm:right-auto z-40 w-[300px] sm:-translate-x-1/2 rounded-[12px] border border-[#2D3138] bg-[#1C1F24] text-white shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
+          className="fixed inset-x-3 bottom-[68px] z-50 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-[12px] border border-[#2D3138] bg-[#1C1F24] text-white shadow-[0_16px_40px_rgba(0,0,0,0.55)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-1/2 sm:w-[300px] sm:-translate-x-1/2"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-[#2D3138] px-4 py-3">

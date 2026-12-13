@@ -209,7 +209,7 @@ export default function CalendarPage() {
 
   return (
     <AppShell>
-      <div className="flex h-[calc(100vh-56px)] flex-col overflow-hidden bg-white md:flex-row">
+      <div className="flex h-[calc(100dvh-56px-56px)] flex-col overflow-hidden bg-white md:h-[calc(100dvh-74px)] md:flex-row md:rounded-[12px]">
         {/* Left Calendar Sidebar matching Zoom Workplace */}
         <aside className="hidden w-[252px] shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F7F8FA] p-4 md:flex">
           <button
