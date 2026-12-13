@@ -48,23 +48,19 @@ This project solves both: **Guest Mode works immediately with zero signup**, whi
 
 ## Live Tour & Gallery
 
-> Replace the placeholder blocks below with captured screenshots saved under `docs/screenshots/`.
-
 <table>
   <tr>
     <td width="50%">
       <strong>1. Signed-Out Welcome (<code>/welcome</code>)</strong><br />
       <sub>Choose Sign In, Sign Up, Continue as Guest, or Join Meeting.</sub>
       <br /><br />
-      <!-- Placeholder: ![Welcome Screen](docs/screenshots/welcome.png) -->
-      <code>[ Screenshot Placeholder: docs/screenshots/welcome.png ]</code>
+      <img width="1100" height="977" alt="image" src="https://github.com/user-attachments/assets/b9fab751-79ef-4149-8654-5a6a1469041b" />
     </td>
     <td width="50%">
       <strong>2. Home Dashboard (<code>/</code>)</strong><br />
       <sub>3-tile action grid (New meeting, Join, Schedule), live clock, and upcoming feed.</sub>
       <br /><br />
-      <!-- Placeholder: ![Home Dashboard](docs/screenshots/home-dashboard.png) -->
-      <code>[ Screenshot Placeholder: docs/screenshots/home-dashboard.png ]</code>
+      <img width="1912" height="980" alt="image" src="https://github.com/user-attachments/assets/71bb5b0b-8c91-4af8-9fef-b3b490248a71" />
     </td>
   </tr>
   <tr>
@@ -72,15 +68,13 @@ This project solves both: **Guest Mode works immediately with zero signup**, whi
       <strong>3. Calendar & Scheduling (<code>/calendar</code>, <code>/schedule</code>)</strong><br />
       <sub>Day / Work week / Week views with UTC-safe scheduling modal.</sub>
       <br /><br />
-      <!-- Placeholder: ![Calendar View](docs/screenshots/calendar.png) -->
-      <code>[ Screenshot Placeholder: docs/screenshots/calendar.png ]</code>
+      <img width="1893" height="978" alt="image" src="https://github.com/user-attachments/assets/663fcdf6-5d15-4678-8319-7d151137be35" />
     </td>
     <td width="50%">
       <strong>4. Pre-Join Device Check (<code>/join/[identifier]</code>)</strong><br />
       <sub>Live camera preview, mic/video toggles, display name, explicit host/guest mode.</sub>
       <br /><br />
-      <!-- Placeholder: ![Pre-Join](docs/screenshots/pre-join.png) -->
-      <code>[ Screenshot Placeholder: docs/screenshots/pre-join.png ]</code>
+      <img width="1888" height="977" alt="image" src="https://github.com/user-attachments/assets/3ad6fc18-957e-4fe1-9604-2782d0d27a1f" />
     </td>
   </tr>
   <tr>
@@ -88,15 +82,13 @@ This project solves both: **Guest Mode works immediately with zero signup**, whi
       <strong>5. Meeting Room — Gallery & Speaker View (<code>/room/[meetingCode]</code>)</strong><br />
       <sub>11 + 1 overflow gallery, pinned video, active speaker border, floating reactions.</sub>
       <br /><br />
-      <!-- Placeholder: ![Meeting Room](docs/screenshots/meeting-room.png) -->
-      <code>[ Screenshot Placeholder: docs/screenshots/meeting-room.png ]</code>
+      <img width="1887" height="972" alt="image" src="https://github.com/user-attachments/assets/6c07a80c-7fcf-4672-8960-3ab214c0e406" />
     </td>
     <td width="50%">
       <strong>6. Mobile Meeting Room & More Sheet</strong><br />
       <sub>Compact toolbar (Mute, Video, Participants, React, More, End) with Chat & Share inside More.</sub>
       <br /><br />
-      <!-- Placeholder: ![Mobile Meeting](docs/screenshots/mobile-meeting.png) -->
-      <code>[ Screenshot Placeholder: docs/screenshots/mobile-meeting.png ]</code>
+      <img width="761" height="1600" alt="image" src="https://github.com/user-attachments/assets/807caf9a-0931-4c5d-8482-9aab1880ae3e" />
     </td>
   </tr>
 </table>
