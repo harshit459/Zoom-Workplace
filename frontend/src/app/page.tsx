@@ -91,7 +91,12 @@ export default function HomePage() {
 
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [pickerMonth, setPickerMonth] = useState<Date>(() => new Date());
+  const [dateHeadingMounted, setDateHeadingMounted] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+
+  useEffect(() => {
+    setDateHeadingMounted(true);
+  }, []);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [filterByDate, setFilterByDate] = useState(false);
   const [filterHostedByYou, setFilterHostedByYou] = useState(false);
@@ -361,43 +366,43 @@ export default function HomePage() {
           />
         </div>
 
-        {/* Recordings / Summaries / My Notes Pill Cards (Exact 600×56px, 16px gap, 32px badge, 16px icon) */}
-        <div className="mb-[26px] grid grid-cols-3 gap-2.5 sm:gap-[16px]">
+        {/* Recordings / Summaries / My Notes Pill Cards (stack cleanly on narrow phones, no truncation) */}
+        <div className="mb-[26px] grid grid-cols-3 gap-2 sm:gap-[16px]">
           <button
             type="button"
             onClick={() => setQuickHubTab("recordings")}
-            className="flex h-[56px] items-center justify-center gap-2 rounded-[12px] border border-[#E5E7EB] bg-white px-2.5 text-[13px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F7F8FA] cursor-pointer sm:justify-start sm:gap-[12px] sm:px-[16px]"
+            className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-2 py-2.5 text-[12px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F7F8FA] cursor-pointer sm:h-[56px] sm:min-h-0 sm:flex-row sm:justify-start sm:gap-[12px] sm:px-[16px] sm:py-0 sm:text-[13px]"
           >
             <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px] bg-[#FEE2E2] text-[#E02828]">
               <Disc3 className="h-[16px] w-[16px]" />
             </span>
-            <span className="truncate">Recordings</span>
+            <span className="text-center leading-tight sm:truncate sm:text-left">Recordings</span>
           </button>
 
           <button
             type="button"
             onClick={() => setQuickHubTab("summaries")}
-            className="flex h-[56px] items-center justify-center gap-2 rounded-[12px] border border-[#E5E7EB] bg-white px-2.5 text-[13px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F7F8FA] cursor-pointer sm:justify-start sm:gap-[12px] sm:px-[16px]"
+            className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-2 py-2.5 text-[12px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F7F8FA] cursor-pointer sm:h-[56px] sm:min-h-0 sm:flex-row sm:justify-start sm:gap-[12px] sm:px-[16px] sm:py-0 sm:text-[13px]"
           >
             <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px] bg-[#EEF2FF] text-[#4F46E5]">
               <FileText className="h-[16px] w-[16px]" />
             </span>
-            <span className="truncate">Summaries</span>
+            <span className="text-center leading-tight sm:truncate sm:text-left">Summaries</span>
           </button>
 
           <button
             type="button"
             onClick={() => setQuickHubTab("notes")}
-            className="flex h-[56px] items-center justify-center gap-2 rounded-[12px] border border-[#E5E7EB] bg-white px-2.5 text-[13px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F7F8FA] cursor-pointer sm:justify-start sm:gap-[12px] sm:px-[16px]"
+            className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-[12px] border border-[#E5E7EB] bg-white px-2 py-2.5 text-[12px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F7F8FA] cursor-pointer sm:h-[56px] sm:min-h-0 sm:flex-row sm:justify-start sm:gap-[12px] sm:px-[16px] sm:py-0 sm:text-[13px]"
           >
             <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[8px] bg-[#F3E8FF] text-[#7C3AED]">
               <PenLine className="h-[16px] w-[16px]" />
             </span>
-            <span className="truncate">My Notes</span>
+            <span className="text-center leading-tight sm:truncate sm:text-left">My Notes</span>
           </button>
         </div>
 
-        {/* Centered "Today, Dec 13 v" Heading (Exact 32px height) */}
+        {/* Centered "Today, Dec 13 v" Heading (Exact 32px height, hydration-safe) */}
         <div className="relative mb-[6px] flex h-[32px] items-center justify-center" ref={datePickerRef}>
           <button
             type="button"
@@ -406,10 +411,10 @@ export default function HomePage() {
               setDatePickerOpen((prev) => !prev);
             }}
             aria-expanded={datePickerOpen}
-            aria-label={`Select calendar date: ${formatDayHeading(selectedDate)}`}
+            aria-label={dateHeadingMounted ? `Select calendar date: ${formatDayHeading(selectedDate)}` : "Select calendar date"}
             className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[14px] font-semibold text-[#1D1F23] transition-colors hover:bg-[#F2F4F7] cursor-pointer"
           >
-            <span>{formatDayHeading(selectedDate)}</span>
+            <span>{dateHeadingMounted ? formatDayHeading(selectedDate) : "Today"}</span>
             <ChevronDown
               className={clsx(
                 "h-3.5 w-3.5 text-[#6E7680] transition-transform",
@@ -422,7 +427,7 @@ export default function HomePage() {
             <div
               role="dialog"
               aria-label="Select date"
-              className="absolute top-[36px] z-40 w-[280px] rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 shadow-[0_14px_38px_rgba(0,0,0,0.14)]"
+              className="absolute top-[36px] z-40 w-[280px] max-w-[calc(100vw-32px)] rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 shadow-[0_14px_38px_rgba(0,0,0,0.14)]"
             >
               <div className="mb-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-0.5">

@@ -144,7 +144,7 @@ export function QuickHubModal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex max-h-[85vh] w-full max-w-[520px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
+        className="flex max-h-[85dvh] w-full max-w-[520px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
       >
         <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-[#E5E7EB] px-5">
           <div className="flex items-center gap-2.5">

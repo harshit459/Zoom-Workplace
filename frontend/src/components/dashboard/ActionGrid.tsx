@@ -64,7 +64,7 @@ export function ActionGrid({
   };
 
   return (
-    <div className="flex items-start justify-center gap-[44px] sm:gap-[60px]">
+    <div className="flex items-start justify-center gap-6 min-[400px]:gap-[44px] sm:gap-[60px]">
       {/* New meeting — Exact 56×56px tile, 28px icon, 12px label gap */}
       <div className="relative flex w-[56px] flex-col items-center" ref={newMenuRef}>
         <button
@@ -107,7 +107,7 @@ export function ActionGrid({
           <div
             role="menu"
             aria-label="New meeting options"
-            className="absolute left-0 top-[90px] z-40 w-[224px] rounded-[10px] border border-[#E5E7EB] bg-white p-1.5 text-left text-[12.5px] text-[#131619] shadow-[0_12px_32px_rgba(0,0,0,0.14)] sm:left-1/2 sm:-translate-x-1/2"
+            className="absolute left-0 top-[90px] z-40 w-[224px] max-w-[calc(100vw-32px)] rounded-[10px] border border-[#E5E7EB] bg-white p-1.5 text-left text-[12.5px] text-[#131619] shadow-[0_12px_32px_rgba(0,0,0,0.14)] sm:left-1/2 sm:-translate-x-1/2"
           >
             <label className="flex cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-2 hover:bg-[#F2F4F7]">
               <input

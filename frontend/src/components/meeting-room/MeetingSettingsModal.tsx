@@ -171,7 +171,7 @@ export function MeetingSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Meeting settings"
-        className="flex h-[460px] w-full max-w-[660px] flex-col overflow-hidden rounded-[12px] border border-[#2D3138] bg-[#1C1F24] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
+        className="flex h-[460px] max-h-[90dvh] w-full max-w-[660px] flex-col overflow-hidden rounded-[12px] border border-[#2D3138] bg-[#1C1F24] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
       >
         <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-[#2D3138] px-5">
           <h2 className="text-[15px] font-semibold">Settings</h2>

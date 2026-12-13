@@ -216,24 +216,24 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F4F5F7] text-[#131619]">
-      {/* Seamless Zoom Workplace Web Top Bar (Exact 64px height, crisp white surface) */}
-      <header className="sticky top-0 z-30 flex h-[56px] md:h-[64px] items-center justify-between bg-white px-4">
-        {/* Left: Much larger zoom | Workplace + Discover products + Pricing (equally spaced) */}
-        <div className="flex shrink-0 items-center">
-          <Link href="/" className="flex h-[40px] shrink-0 items-center gap-[14px] focus:outline-none">
+      {/* Seamless Zoom Workplace Web Top Bar (Responsive across 320px–1920px) */}
+      <header className="sticky top-0 z-30 flex h-[56px] md:h-[64px] items-center justify-between gap-2 bg-white px-3 sm:px-4">
+        {/* Left: zoom | Workplace + Discover products + Pricing */}
+        <div className="flex min-w-0 shrink-0 items-center">
+          <Link href="/" className="flex h-[36px] shrink-0 items-center gap-[10px] sm:gap-[14px] focus:outline-none">
             <span
-              className="text-[36px] font-semibold tracking-[-0.02em] text-[#0B5CFF] leading-none -mt-[5px]"
+              className="text-[28px] sm:text-[34px] md:text-[36px] font-semibold tracking-[-0.02em] text-[#0B5CFF] leading-none -mt-[3px] md:-mt-[5px]"
               style={{ fontFamily: '"Trebuchet MS", "Segoe UI", "Inter", system-ui, sans-serif' }}
             >
               zoom
             </span>
-            <span className="h-[26px] w-[1px] bg-[#CDD2D9]" aria-hidden="true" />
-            <span className="text-[22px] font-semibold tracking-[-0.015em] text-[#1D1F23] leading-none">
+            <span className="h-[20px] sm:h-[24px] md:h-[26px] w-[1px] bg-[#CDD2D9]" aria-hidden="true" />
+            <span className="text-[17px] sm:text-[20px] md:text-[22px] font-semibold tracking-[-0.015em] text-[#1D1F23] leading-none">
               Workplace
             </span>
           </Link>
 
-          <div className="ml-[36px] hidden lg:flex items-center gap-[36px]">
+          <div className="ml-5 hidden xl:flex items-center gap-6 2xl:ml-[36px] 2xl:gap-[36px]">
             <div className="relative flex items-center" ref={discoverRef}>
               <button
                 type="button"
@@ -314,8 +314,8 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Center: Back / Forward / History (24×24, 0px gap) + Search (242×32, 6px gap) */}
-        <div className="hidden md:flex flex-1 items-center justify-center px-4">
+        {/* Center: Back / Forward / History (24×24, 0px gap) + Search (fluid up to 242×32) */}
+        <div className="hidden md:flex min-w-0 flex-1 items-center justify-center px-2 lg:px-4">
           <div className="flex items-center gap-0">
             <button
               type="button"
@@ -391,7 +391,7 @@ export function AppShell({
             </div>
           </div>
 
-          <form onSubmit={handleSearchSubmit} className="relative ml-[6px] w-[242px]">
+          <form onSubmit={handleSearchSubmit} className="relative ml-[6px] min-w-[140px] flex-1 max-w-[242px]">
             {!searchValue && (
               <span className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 text-[13px] text-[#6E7680]">
                 <Search className="h-[14px] w-[14px]" aria-hidden="true" />
@@ -499,18 +499,31 @@ export function AppShell({
                   placeholder="Enter display name"
                   autoFocus
                 />
-                <div className="mt-3 flex justify-end gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setPopoverOpen(false)}
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[12px] font-medium text-[#4B5563] hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
                   >
-                    Cancel
-                  </Button>
-                  <Button size="sm" type="submit">
-                    <Check className="h-3.5 w-3.5" />
-                    Save
-                  </Button>
+                    <Settings className="h-3.5 w-3.5" />
+                    Settings
+                  </button>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setPopoverOpen(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button size="sm" type="submit">
+                      <Check className="h-3.5 w-3.5" />
+                      Save
+                    </Button>
+                  </div>
                 </div>
               </form>
             )}

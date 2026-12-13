@@ -568,7 +568,7 @@ export function ScheduleModal({
         role="dialog"
         aria-modal="true"
         aria-label="Schedule Meeting"
-        className="flex max-h-[90vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_16px_48px_rgba(0,0,0,0.18)]"
+        className="flex max-h-[90dvh] w-full max-w-[600px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_16px_48px_rgba(0,0,0,0.18)]"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
           <h2 className="text-[18px] font-semibold text-[#131619]">Schedule Meeting</h2>

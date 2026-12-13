@@ -198,7 +198,7 @@ export function ControlToolbar({
   }, []);
 
   return (
-    <footer className="relative z-40 flex h-[68px] shrink-0 items-center justify-between border-t border-[#2D3138] bg-[#1C1F24] px-2 sm:px-5">
+    <footer className="relative z-40 flex h-[68px] shrink-0 items-center justify-between border-t border-[#2D3138] bg-[#1C1F24] px-1.5 sm:px-5">
       {/* Left Group: Audio & Video with Device Selectors */}
       <div className="flex items-center gap-0.5 sm:gap-2">
         {/* Audio */}
@@ -233,7 +233,7 @@ export function ControlToolbar({
           </button>
 
           {audioMenuOpen && (
-            <div className="absolute bottom-[62px] left-0 z-40 w-[260px] rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
+            <div className="fixed inset-x-3 bottom-[68px] z-50 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-0 sm:w-[260px]">
               <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#A0A6B1]">
                 Select a Microphone
               </div>
@@ -355,7 +355,7 @@ export function ControlToolbar({
           </button>
 
           {videoMenuOpen && (
-            <div className="absolute bottom-[62px] left-0 z-40 w-[264px] rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-2 shadow-[0_12px_32px_rgba(0,0,0,0.5)]">
+            <div className="fixed inset-x-3 bottom-[68px] z-50 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-2 shadow-[0_12px_32px_rgba(0,0,0,0.5)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-0 sm:w-[264px]">
               <div className="px-2 py-1 text-[12px] font-semibold text-white">
                 Select a camera
               </div>
@@ -492,7 +492,7 @@ export function ControlToolbar({
             <div
               role="menu"
               aria-label="Participants options"
-              className="absolute bottom-[62px] left-1/2 z-40 w-[204px] -translate-x-1/2 rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+              className="fixed inset-x-3 bottom-[68px] z-50 rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-1/2 sm:w-[204px] sm:-translate-x-1/2"
             >
               <button
                 type="button"
@@ -571,7 +571,7 @@ export function ControlToolbar({
             <div
               role="menu"
               aria-label="Chat options"
-              className="absolute bottom-[62px] left-1/2 z-40 w-[204px] -translate-x-1/2 rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+              className="fixed inset-x-3 bottom-[68px] z-50 rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-1/2 sm:w-[204px] sm:-translate-x-1/2"
             >
               <button
                 type="button"
@@ -621,7 +621,7 @@ export function ControlToolbar({
           </button>
 
           {reactMenuOpen && (
-            <div className="absolute bottom-[62px] left-1/2 z-40 w-[264px] -translate-x-1/2 rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-2 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
+            <div className="fixed inset-x-3 bottom-[68px] z-50 rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-2 shadow-[0_12px_32px_rgba(0,0,0,0.45)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-1/2 sm:w-[264px] sm:-translate-x-1/2">
               <div className="flex items-center justify-between gap-1 pb-2">
                 {REACTION_PRESETS.map((preset) => (
                   <button
@@ -704,7 +704,7 @@ export function ControlToolbar({
                 <div
                   role="menu"
                   aria-label="Share options"
-                  className="absolute bottom-[62px] left-1/2 z-40 w-[204px] -translate-x-1/2 rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+                  className="fixed inset-x-3 bottom-[68px] z-50 rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:left-1/2 sm:w-[204px] sm:-translate-x-1/2"
                 >
                   <button
                     type="button"
@@ -749,7 +749,7 @@ export function ControlToolbar({
           </button>
 
           {moreMenuOpen && (
-            <div className="absolute bottom-[62px] right-0 z-40 w-[276px] rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-3 shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
+            <div className="fixed inset-x-3 bottom-[68px] z-50 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-3 shadow-[0_16px_40px_rgba(0,0,0,0.55)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:right-0 sm:w-[276px]">
               <div className="grid grid-cols-3 gap-2">
                 {isHost && (
                   <button

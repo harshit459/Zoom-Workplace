@@ -112,7 +112,7 @@ export function AppSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="flex h-[460px] max-h-[90vh] w-full max-w-[680px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
+        className="flex h-[460px] max-h-[90dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_20px_60px_rgba(0,0,0,0.18)]"
       >
         {/* Modal Header */}
         <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-[#E5E7EB] px-5">

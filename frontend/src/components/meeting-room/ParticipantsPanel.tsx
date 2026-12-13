@@ -89,7 +89,7 @@ export function ParticipantsPanel({
   return (
     <aside
       aria-label="Participants panel"
-      className="fixed inset-y-0 right-0 z-30 flex w-full flex-col border-l border-[#2D3138] bg-[#1C1F24] text-white md:static md:w-[320px] md:shrink-0"
+      className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col border-l border-[#2D3138] bg-[#1C1F24] text-white md:static md:z-auto md:h-full md:w-[320px] md:shrink-0"
     >
       {/* Panel Header */}
       <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-[#2D3138] px-4">

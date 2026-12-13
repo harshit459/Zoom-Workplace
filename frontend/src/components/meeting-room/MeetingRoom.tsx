@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Maximize2, Mic, MicOff, PhoneOff, Video, VideoOff } from "lucide-react";
 import {
   ApiClientError,
   admitParticipant,
@@ -37,13 +38,22 @@ import {
 import { MeetingStateScreen } from "@/components/meeting-room/MeetingStateScreen";
 import { MeetingTopBar, type RoomViewMode } from "@/components/meeting-room/MeetingTopBar";
 import { ParticipantsPanel } from "@/components/meeting-room/ParticipantsPanel";
+import { ParticipantTile } from "@/components/meeting-room/ParticipantTile";
 import { ReactionsOverlay, type FloatingReaction } from "@/components/meeting-room/ReactionsOverlay";
 import { RemoteAudioRenderer } from "@/components/meeting-room/RemoteAudioRenderer";
 import { SpeakerView } from "@/components/meeting-room/SpeakerView";
 import { VideoEffectsModal } from "@/components/meeting-room/VideoEffectsModal";
 import { VideoGrid } from "@/components/meeting-room/VideoGrid";
 
-export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
+export function MeetingRoom({
+  meetingCode,
+  minimized = false,
+  onMeetingClosed,
+}: {
+  meetingCode: string;
+  minimized?: boolean;
+  onMeetingClosed?: () => void;
+}) {
   const router = useRouter();
   const [session, setSession] = useState<JoinMeetingResponse | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -81,6 +91,44 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
   const [hostBusy, setHostBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [terminalReason, setTerminalReason] = useState<MeetingTerminalReason | null>(null);
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
+  const pipRef = useRef<HTMLElement | null>(null);
+  const pipDragRef = useRef<{ offsetX: number; offsetY: number } | null>(null);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const drag = pipDragRef.current;
+      const el = pipRef.current;
+      if (!drag || !el) return;
+      const rect = el.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      const x = Math.min(maxX, Math.max(8, e.clientX - drag.offsetX));
+      const y = Math.min(maxY, Math.max(8, e.clientY - drag.offsetY));
+      setPipPos({ x, y });
+    };
+    const onPointerUp = () => {
+      pipDragRef.current = null;
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, []);
+
+  const handlePipDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = pipRef.current;
+    if (!el || (e.target as HTMLElement).closest("button")) return;
+    const rect = el.getBoundingClientRect();
+    pipDragRef.current = {
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+  };
 
   const chatOpenRef = useRef(false);
   chatOpenRef.current = chatOpen;
@@ -277,12 +325,13 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
     async (reason: MeetingTerminalReason) => {
       await livekit.disconnectRoom();
       if (reason === "ended" && endingAsHostRef.current) {
+        onMeetingClosed?.();
         router.push("/");
         return;
       }
       setTerminalReason(reason);
     },
-    [livekit, router]
+    [livekit, onMeetingClosed, router]
   );
 
   const {
@@ -362,15 +411,27 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
   releaseSocketRef.current = disconnectSocket;
   releaseMediaRef.current = livekit.disconnectRoom;
 
+  useEffect(() => {
+    if (minimized && terminalReason) {
+      onMeetingClosed?.();
+    }
+  }, [minimized, terminalReason, onMeetingClosed]);
+
   if (!hydrated) {
-    return <div className="min-h-screen bg-[#131619]" />;
+    return minimized ? null : <div className="min-h-screen bg-[#131619]" />;
   }
 
   if (terminalReason) {
+    if (minimized) {
+      return null;
+    }
     return <MeetingStateScreen reason={terminalReason} meetingCode={meetingCode} />;
   }
 
   if (!session || !meeting) {
+    if (minimized) {
+      return null;
+    }
     return <MeetingStateScreen reason="missing_session" meetingCode={meetingCode} />;
   }
 
@@ -609,6 +670,11 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
   const handleLeaveMeeting = async () => {
     sendLeaveMeeting();
     await livekit.disconnectRoom();
+    if (minimized) {
+      clearJoinSession(meeting.meeting_code);
+      onMeetingClosed?.();
+      return;
+    }
     setTerminalReason("left");
   };
 
@@ -619,6 +685,7 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
       await endMeeting(meeting.meeting_code, session.participant_token);
       clearJoinSession(meeting.meeting_code);
       await livekit.disconnectRoom();
+      onMeetingClosed?.();
       // Host is returned directly to Home instead of seeing the "Meeting Ended" screen
       router.push("/");
     } catch (err) {
@@ -629,9 +696,129 @@ export function MeetingRoom({ meetingCode }: { meetingCode: string }) {
     }
   };
 
+  if (minimized) {
+    const pipParticipant =
+      (pinnedParticipantId ? participants.find((p) => p.id === pinnedParticipantId) : null) ??
+      participants.find((p) => p.id !== selfId && livekit.activeSpeakerIds.has(p.id)) ??
+      participants.find((p) => p.id !== selfId) ??
+      participants.find((p) => p.id === selfId) ??
+      session.participant;
+
+    return (
+      <>
+        <RemoteAudioRenderer
+          audioTracksByIdentity={livekit.audioTracksByIdentity}
+          onStartAudio={livekit.startAudio}
+        />
+        <aside
+          ref={pipRef}
+          aria-label="Minimized meeting window"
+          style={pipPos ? { left: pipPos.x, top: pipPos.y, right: "auto", bottom: "auto" } : undefined}
+          className="fixed bottom-[68px] right-3 z-50 w-[264px] overflow-hidden rounded-[12px] border border-[#2D3138] bg-[#1C1F24] text-white shadow-[0_18px_48px_rgba(0,0,0,0.6)] md:bottom-5 md:right-5 md:w-[300px]"
+        >
+          {/* Draggable PiP Header */}
+          <div
+            onPointerDown={handlePipDragStart}
+            title="Drag to move"
+            className="flex h-[34px] cursor-grab items-center justify-between border-b border-[#2D3138] bg-[#181A1F] px-2.5 touch-none select-none active:cursor-grabbing"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#23B559]" aria-hidden="true" />
+              <span className="truncate text-[12px] font-medium text-white">
+                {meeting.title}
+              </span>
+              <span className="shrink-0 text-[11px] text-[#A0A6B1]">
+                ({participants.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => router.push(`/room/${meeting.meeting_code}`)}
+              aria-label="Return to meeting"
+              title="Return to meeting"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[#D1D5DB] hover:bg-[#2D3138] hover:text-white cursor-pointer"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* PiP Live Video / Avatar Stage */}
+          <button
+            type="button"
+            onClick={() => router.push(`/room/${meeting.meeting_code}`)}
+            aria-label="Expand meeting room"
+            className="block aspect-video w-full cursor-pointer bg-[#131619] p-1 text-left"
+          >
+            <ParticipantTile
+              participant={pipParticipant}
+              isSelf={pipParticipant.id === selfId}
+              isActiveSpeaker={livekit.activeSpeakerIds.has(pipParticipant.id)}
+              videoTrack={livekit.videoTracksByIdentity.get(pipParticipant.id)}
+              compact
+              mirrorSelf={mirrorVideo}
+              isHandRaised={Boolean(raisedHandIds.has(pipParticipant.id))}
+            />
+          </button>
+
+          {/* PiP Quick Controls */}
+          <div className="flex items-center justify-between border-t border-[#2D3138] bg-[#181A1F] px-2.5 py-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleToggleMute()}
+                aria-label={isMuted ? "Unmute" : "Mute"}
+                title={isMuted ? "Unmute" : "Mute"}
+                className={`flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors cursor-pointer ${
+                  isMuted
+                    ? "bg-[#E02828]/20 text-[#FCA5A5] hover:bg-[#E02828]/30"
+                    : "bg-[#2D3138] text-white hover:bg-[#3A3F47]"
+                }`}
+              >
+                {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleVideo()}
+                aria-label={isVideoOn ? "Stop video" : "Start video"}
+                title={isVideoOn ? "Stop video" : "Start video"}
+                className={`flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors cursor-pointer ${
+                  !isVideoOn
+                    ? "bg-[#E02828]/20 text-[#FCA5A5] hover:bg-[#E02828]/30"
+                    : "bg-[#2D3138] text-white hover:bg-[#3A3F47]"
+                }`}
+              >
+                {isVideoOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => router.push(`/room/${meeting.meeting_code}`)}
+                className="inline-flex h-8 items-center gap-1 rounded-[8px] bg-[#0E72ED] px-2.5 text-[11.5px] font-semibold text-white hover:bg-[#1A7DF5] cursor-pointer"
+              >
+                <Maximize2 className="h-3 w-3" />
+                Open
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeaveMeeting()}
+                aria-label="Leave meeting"
+                title="Leave meeting"
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-[#E02828] text-white hover:bg-[#C81E1E] cursor-pointer"
+              >
+                <PhoneOff className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </aside>
+      </>
+    );
+  }
+
   return (
     <AppShell>
-      <div className="flex h-[calc(100vh-56px-56px)] w-full flex-col overflow-hidden bg-[#131619] text-white md:h-[calc(100vh-74px)] md:rounded-[12px]">
+      <div className="flex h-[calc(100dvh-56px-56px)] w-full flex-col overflow-hidden bg-[#131619] text-white md:h-[calc(100dvh-74px)] md:rounded-[12px]">
       <MeetingTopBar
         meeting={meeting}
         viewMode={viewMode}

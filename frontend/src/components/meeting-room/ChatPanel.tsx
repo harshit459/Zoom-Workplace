@@ -281,7 +281,7 @@ export function ChatPanel({
   return (
     <aside
       aria-label="Meeting chat panel"
-      className="fixed inset-y-0 right-0 z-30 flex w-full flex-col border-l border-[#2D3138] bg-[#1C1F24] text-white md:static md:w-[320px] md:shrink-0"
+      className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col border-l border-[#2D3138] bg-[#1C1F24] text-white md:static md:z-auto md:h-full md:w-[320px] md:shrink-0"
     >
       {/* Header */}
       <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-[#2D3138] px-4">
@@ -312,7 +312,7 @@ export function ChatPanel({
                 <div
                   role="menu"
                   aria-label="Participants Can Chat with"
-                  className="absolute right-0 top-[34px] z-50 w-[238px] rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+                  className="absolute right-0 top-[34px] z-50 w-[238px] max-w-[calc(100vw-24px)] rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
                 >
                   <div className="px-2.5 py-1.5 text-[11px] font-semibold text-[#A0A6B1]">
                     Participants Can Chat with:
@@ -519,7 +519,7 @@ export function ChatPanel({
             <div
               role="listbox"
               aria-label="Chat recipients"
-              className="absolute bottom-[34px] left-3 z-50 w-[264px] rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+              className="absolute bottom-[34px] left-3 z-50 w-[264px] max-w-[calc(100vw-24px)] rounded-[10px] border border-[#2D3138] bg-[#1C1F24] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
             >
               <button
                 type="button"
