@@ -536,7 +536,7 @@ export function ControlToolbar({
           )}
         </div>
 
-        <div className="relative flex items-center" ref={chatMenuRef}>
+        <div className="relative hidden items-center sm:flex" ref={chatMenuRef}>
           <button
             type="button"
             onClick={onToggleChat}
@@ -660,7 +660,7 @@ export function ControlToolbar({
           )}
         </div>
 
-        <div className="relative flex items-center" ref={shareMenuRef}>
+        <div className="relative hidden items-center sm:flex" ref={shareMenuRef}>
           <button
             type="button"
             disabled={!livekitEnabled || !isMediaReady || (!isHost && meeting.allow_screen_share === false)}
@@ -744,13 +744,36 @@ export function ControlToolbar({
               moreMenuOpen ? "bg-[#2D3138] text-white" : "text-[#E5E7EB] hover:bg-[#2D3138]"
             }`}
           >
-            <MoreHorizontal className="h-[19px] w-[19px]" />
+            <span className="relative">
+              <MoreHorizontal className="h-[19px] w-[19px]" />
+              {unreadChatCount > 0 && (
+                <span className="absolute -right-2.5 -top-1.5 rounded-full bg-[#0E72ED] px-1 text-[10px] font-semibold text-white sm:hidden">
+                  {unreadChatCount}
+                </span>
+              )}
+            </span>
             <span className="text-[10px] font-medium sm:text-[11px]">More</span>
           </button>
 
           {moreMenuOpen && (
             <div className="fixed inset-x-3 bottom-[68px] z-50 max-h-[calc(100dvh-140px)] overflow-y-auto rounded-[12px] border border-[#2D3138] bg-[#1C1F24] p-3 shadow-[0_16px_40px_rgba(0,0,0,0.55)] sm:absolute sm:inset-x-auto sm:bottom-[62px] sm:right-0 sm:w-[276px]">
               <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={!livekitEnabled || !isMediaReady || (!isHost && meeting.allow_screen_share === false)}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onToggleScreenShare();
+                  }}
+                  className={`flex flex-col items-center justify-center gap-1.5 rounded-[8px] px-2 py-2.5 text-center text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed sm:hidden ${
+                    isScreenSharing
+                      ? "bg-[#23B559]/20 text-[#23B559]"
+                      : "text-white hover:bg-[#2D3138]"
+                  }`}
+                >
+                  <MonitorUp className="h-[18px] w-[18px] text-[#23B559]" />
+                  <span>{isScreenSharing ? "Stop Share" : "Share"}</span>
+                </button>
                 {isHost && (
                   <button
                     type="button"
@@ -795,7 +818,14 @@ export function ControlToolbar({
                   }}
                   className="flex flex-col items-center justify-center gap-1.5 rounded-[8px] px-2 py-2.5 text-center text-[11px] font-medium text-white hover:bg-[#2D3138] cursor-pointer"
                 >
-                  <MessageSquare className="h-[18px] w-[18px] text-[#E5E7EB]" />
+                  <span className="relative">
+                    <MessageSquare className="h-[18px] w-[18px] text-[#E5E7EB]" />
+                    {unreadChatCount > 0 && (
+                      <span className="absolute -right-2.5 -top-1.5 rounded-full bg-[#0E72ED] px-1 text-[10px] font-semibold text-white">
+                        {unreadChatCount}
+                      </span>
+                    )}
+                  </span>
                   <span>Chat</span>
                 </button>
                 <div
@@ -822,11 +852,11 @@ export function ControlToolbar({
       </div>
 
       {/* Right Group: End / Leave */}
-      <div className="relative">
+      <div className="relative shrink-0">
         <button
           type="button"
           onClick={() => setLeaveOpen((prev) => !prev)}
-          className="h-[36px] rounded-[8px] bg-[#E02828] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[#C81E1E] cursor-pointer sm:px-4"
+          className="h-[34px] shrink-0 rounded-[8px] bg-[#E02828] px-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#C81E1E] cursor-pointer sm:h-[36px] sm:px-4 sm:text-[13px]"
         >
           {isHost ? "End" : "Leave"}
         </button>

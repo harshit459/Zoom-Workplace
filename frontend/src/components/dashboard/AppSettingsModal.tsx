@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Check,
   HeadphoneOff,
@@ -69,6 +70,7 @@ export function AppSettingsModal({
   onDisplayNameChange,
   initialTab = "general",
 }: AppSettingsModalProps) {
+  const router = useRouter();
   const { user, isAuthenticated, updateName, changeAccountPassword, signOut } = useAuth();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draftName, setDraftName] = useState("Guest");
@@ -168,6 +170,7 @@ export function AppSettingsModal({
   const handleSignOut = async () => {
     await signOut();
     onClose();
+    router.push("/welcome");
   };
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
