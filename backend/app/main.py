@@ -20,10 +20,12 @@ from app.database import (
     init_db,
 )
 from app.realtime.room_manager import RoomManager
+from app.routers.auth import router as auth_router
 from app.routers.livekit_webhook import router as livekit_webhook_router
 from app.routers.meetings import router as meetings_router
 from app.routers.ws import router as ws_router
 from app.services import media_reconciler
+from app.services.auth_service import SlidingWindowRateLimiter
 from app.services.meeting_service import (
     end_expired_active_meetings,
     reconcile_stale_participants,
@@ -128,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = app_engine
     app.state.session_local = session_factory
     app.state.room_manager = RoomManager()
+    app.state.auth_rate_limiter = SlidingWindowRateLimiter()
 
     app.add_middleware(
         CORSMiddleware,
@@ -164,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "livekit_configured": app_settings.livekit_configured,
         }
 
+    app.include_router(auth_router)
     app.include_router(meetings_router)
     app.include_router(ws_router)
     app.include_router(livekit_webhook_router)

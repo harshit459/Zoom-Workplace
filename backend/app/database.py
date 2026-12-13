@@ -217,6 +217,43 @@ def _repair_chat_messages_and_legacy_tables(target_engine: Engine) -> None:
             conn.commit()
 
 
+def _ensure_auth_columns(target_engine: Engine) -> None:
+    """Idempotently add nullable owner_user_id / user_id columns in place (no table rebuilds)."""
+    inspector = inspect(target_engine)
+    tables = inspector.get_table_names()
+    with target_engine.begin() as conn:
+        if "meetings" in tables:
+            meeting_cols = {col["name"] for col in inspector.get_columns("meetings")}
+            if "owner_user_id" not in meeting_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE meetings ADD COLUMN owner_user_id "
+                        "VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL;"
+                    )
+                )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_meetings_owner_user "
+                    "ON meetings (owner_user_id);"
+                )
+            )
+        if "participants" in tables:
+            participant_cols = {col["name"] for col in inspector.get_columns("participants")}
+            if "user_id" not in participant_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE participants ADD COLUMN user_id "
+                        "VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL;"
+                    )
+                )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_participants_user_id "
+                    "ON participants (user_id);"
+                )
+            )
+
+
 def init_db(target_engine: Engine) -> None:
     """Create all database tables on the provided engine and apply additive migrations."""
     from app import models  # noqa: F401
@@ -226,6 +263,7 @@ def init_db(target_engine: Engine) -> None:
     _ensure_participant_security_columns(target_engine)
     _ensure_participant_waiting_status_constraint(target_engine)
     _repair_chat_messages_and_legacy_tables(target_engine)
+    _ensure_auth_columns(target_engine)
 
 
 def check_db_connection(db: Session) -> bool:

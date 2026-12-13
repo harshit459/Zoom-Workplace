@@ -22,7 +22,7 @@ from app.schemas.meeting import (
     ScheduleMeetingRequest,
     UpdateMeetingSettingsRequest,
 )
-from app.services import chat_service, host_service, meeting_service
+from app.services import auth_service, chat_service, host_service, meeting_service
 from app.services.errors import ApiError
 from app.services.livekit_service import (
     build_livekit_join_info,
@@ -37,17 +37,38 @@ from app.services.meeting_service import normalize_meeting_code
 router = APIRouter(prefix="/api/v1/meetings", tags=["meetings"])
 
 
+def _resolve_cookie_user_id(
+    db: Session,
+    request: Request,
+    settings: Settings,
+    *,
+    require_csrf: bool = False,
+) -> str | None:
+    """Resolve authenticated account user_id from HttpOnly session cookie, if present."""
+    ctx = auth_service.get_optional_auth_context(db, request, settings)
+    if ctx is None:
+        return None
+    if require_csrf:
+        auth_service.validate_origin(request, settings)
+        auth_service.verify_csrf(request, ctx, settings)
+    return ctx.user.id
+
+
 @router.post("", response_model=CreateMeetingResponse, status_code=status.HTTP_201_CREATED)
 def create_instant_meeting(
     payload: CreateInstantMeetingRequest,
+    request: Request,
     x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> CreateMeetingResponse:
-    """Create an instant meeting scoped to X-Workspace-Key and return a one-time host_secret."""
-    workspace_hash = meeting_service.require_workspace_hash(x_workspace_key, settings)
+    """Create an instant meeting scoped to account or X-Workspace-Key and return host_secret."""
+    owner_user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=True)
+    workspace_hash = (
+        None if owner_user_id else meeting_service.require_workspace_hash(x_workspace_key, settings)
+    )
     summary, host_secret = meeting_service.create_instant_meeting(
-        db, payload, settings, workspace_hash
+        db, payload, settings, workspace_hash, owner_user_id=owner_user_id
     )
     return CreateMeetingResponse(meeting=summary, host_secret=host_secret)
 
@@ -55,49 +76,60 @@ def create_instant_meeting(
 @router.post("/schedule", response_model=CreateMeetingResponse, status_code=status.HTTP_201_CREATED)
 def schedule_meeting(
     payload: ScheduleMeetingRequest,
+    request: Request,
     x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> CreateMeetingResponse:
-    """Schedule a future meeting scoped to X-Workspace-Key and return a one-time host_secret."""
-    workspace_hash = meeting_service.require_workspace_hash(x_workspace_key, settings)
+    """Schedule a future meeting scoped to account or X-Workspace-Key and return host_secret."""
+    owner_user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=True)
+    workspace_hash = (
+        None if owner_user_id else meeting_service.require_workspace_hash(x_workspace_key, settings)
+    )
     summary, host_secret = meeting_service.schedule_meeting(
-        db, payload, settings, workspace_hash
+        db, payload, settings, workspace_hash, owner_user_id=owner_user_id
     )
     return CreateMeetingResponse(meeting=summary, host_secret=host_secret)
 
 
 @router.get("", response_model=MeetingListResponse)
 def list_meetings(
+    request: Request,
     filter: Literal["all", "upcoming", "recent"] = Query(default="all"),
     limit: int = Query(default=20, ge=1, le=50),
     x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> MeetingListResponse:
-    """List upcoming and recent meetings belonging to the caller's X-Workspace-Key."""
-    workspace_hash = meeting_service.require_workspace_hash(x_workspace_key, settings)
+    """List upcoming and recent meetings belonging to the signed-in account or X-Workspace-Key."""
+    owner_user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=False)
+    workspace_hash = (
+        None if owner_user_id else meeting_service.require_workspace_hash(x_workspace_key, settings)
+    )
     upcoming, recent = meeting_service.list_meetings(
-        db, filter, limit, settings, workspace_hash
+        db, filter, limit, settings, workspace_hash, owner_user_id=owner_user_id
     )
     return MeetingListResponse(upcoming=upcoming, recent=recent)
 
 
 @router.get("/lookup", response_model=MeetingLookupResponse)
 def lookup_meeting(
+    request: Request,
     identifier: str = Query(..., min_length=1, max_length=64),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> MeetingLookupResponse:
     """Validate a meeting by meeting_code or invite_token before joining."""
-    return meeting_service.lookup_meeting(db, identifier, x_host_secret, settings)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=False)
+    return meeting_service.lookup_meeting(db, identifier, x_host_secret, settings, user_id=user_id)
 
 
 @router.post("/{meeting_code}/join", response_model=JoinMeetingResponse)
 def join_meeting(
     meeting_code: str,
     payload: JoinMeetingRequest,
+    request: Request,
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
     db: Session = Depends(get_db),
@@ -107,36 +139,49 @@ def join_meeting(
 
     X-Workspace-Key is required (401 without it). It identifies a browser profile so that a
     participant removed by the host cannot rejoin from the same profile with a new session ID.
-    It is NOT identity authentication: private windows, other browsers or a regenerated key
-    bypass it. Stronger removal needs user accounts (Milestone B).
+    Authenticated users are additionally tracked by user_id for stronger removal enforcement.
     """
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=False)
     return meeting_service.join_meeting(
-        db, meeting_code, payload, x_host_secret, settings, workspace_key=x_workspace_key
+        db,
+        meeting_code,
+        payload,
+        x_host_secret,
+        settings,
+        workspace_key=x_workspace_key,
+        user_id=user_id,
     )
 
 
 @router.delete("/{meeting_code}", response_model=CancelMeetingResponse)
 def cancel_meeting(
     meeting_code: str,
+    request: Request,
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> CancelMeetingResponse:
-    """Cancel a scheduled meeting (host-only via X-Host-Secret)."""
-    return meeting_service.cancel_scheduled_meeting(db, meeting_code, x_host_secret, settings)
+    """Cancel a scheduled meeting (host-only via account ownership or X-Host-Secret)."""
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not bool(x_host_secret))
+    return meeting_service.cancel_scheduled_meeting(
+        db, meeting_code, x_host_secret, settings, user_id=user_id
+    )
 
 
 @router.delete("/{meeting_code}/history")
 def delete_ended_meeting(
     meeting_code: str,
+    request: Request,
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     x_workspace_key: str | None = Header(default=None, alias="X-Workspace-Key"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, str]:
     """Permanently delete an ended, expired, or cancelled meeting from history."""
+    has_header_auth = bool(x_host_secret) or bool(x_workspace_key)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
     return meeting_service.delete_terminal_meeting(
-        db, meeting_code, x_host_secret, x_workspace_key, settings
+        db, meeting_code, x_host_secret, x_workspace_key, settings, user_id=user_id
     )
 
 
@@ -147,6 +192,7 @@ def _get_room_manager(request: Request) -> RoomManager:
 @router.post("/{meeting_code}/mute-all")
 async def mute_all_participants(
     meeting_code: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -154,7 +200,11 @@ async def mute_all_participants(
     room_manager: RoomManager = Depends(_get_room_manager),
 ) -> dict[str, int]:
     """Mute all non-host participants (host-only)."""
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     muted_count, muted_list = host_service.mute_all_participants(db, ctx.meeting)
     normalized_code = normalize_meeting_code(meeting_code)
 
@@ -177,6 +227,7 @@ async def mute_all_participants(
 async def mute_participant(
     meeting_code: str,
     participant_id: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -184,7 +235,11 @@ async def mute_participant(
     room_manager: RoomManager = Depends(_get_room_manager),
 ) -> ParticipantPublic:
     """Mute a specific participant (host-only)."""
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     muted = host_service.mute_single_participant(db, ctx.meeting, participant_id)
     normalized_code = normalize_meeting_code(meeting_code)
 
@@ -207,6 +262,7 @@ async def mute_participant(
 async def remove_participant(
     meeting_code: str,
     participant_id: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -214,7 +270,11 @@ async def remove_participant(
     room_manager: RoomManager = Depends(_get_room_manager),
 ) -> dict[str, str]:
     """Remove a participant, invalidate their token, and close their WebSocket (host-only)."""
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     removed = host_service.remove_single_participant(db, ctx.meeting, participant_id)
     normalized_code = normalize_meeting_code(meeting_code)
 
@@ -244,6 +304,7 @@ async def remove_participant(
 @router.post("/{meeting_code}/end")
 async def end_meeting(
     meeting_code: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -251,7 +312,11 @@ async def end_meeting(
     room_manager: RoomManager = Depends(_get_room_manager),
 ) -> dict[str, str]:
     """End a meeting for all participants and close all room WebSockets (host-only)."""
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     ended_at = host_service.end_active_meeting(db, ctx.meeting)
     ended_at_iso = ended_at.isoformat().replace("+00:00", "Z")
     normalized_code = normalize_meeting_code(meeting_code)
@@ -270,6 +335,7 @@ async def end_meeting(
 async def update_meeting_settings(
     meeting_code: str,
     payload: UpdateMeetingSettingsRequest,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -280,7 +346,11 @@ async def update_meeting_settings(
     from sqlalchemy import select
     from app.models.participant import Participant
 
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     updated = host_service.update_meeting_settings(db, ctx.meeting, payload)
     normalized_code = normalize_meeting_code(meeting_code)
     await room_manager.broadcast(
@@ -344,6 +414,7 @@ async def update_meeting_settings(
 async def admit_participant(
     meeting_code: str,
     participant_id: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -354,7 +425,11 @@ async def admit_participant(
     from sqlalchemy import select
     from app.models.participant import Participant
 
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     admitted = host_service.admit_waiting_participant(db, ctx.meeting, participant_id)
     normalized_code = normalize_meeting_code(meeting_code)
 
@@ -406,6 +481,7 @@ async def admit_participant(
 async def lower_participant_hand(
     meeting_code: str,
     participant_id: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -413,7 +489,11 @@ async def lower_participant_hand(
     room_manager: RoomManager = Depends(_get_room_manager),
 ) -> ParticipantPublic:
     """Lower a participant's raised hand (host-only)."""
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     updated = host_service.lower_participant_hand(db, ctx.meeting, participant_id)
     normalized_code = normalize_meeting_code(meeting_code)
     await room_manager.broadcast(
@@ -427,6 +507,7 @@ async def lower_participant_hand(
 @router.post("/{meeting_code}/lower-all-hands")
 async def lower_all_hands(
     meeting_code: str,
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_host_secret: str | None = Header(default=None, alias="X-Host-Secret"),
     db: Session = Depends(get_db),
@@ -434,7 +515,11 @@ async def lower_all_hands(
     room_manager: RoomManager = Depends(_get_room_manager),
 ) -> dict[str, int]:
     """Lower all raised hands in the meeting (host-only)."""
-    ctx = host_service.authorize_host(db, meeting_code, authorization, x_host_secret, settings)
+    has_header_auth = bool(authorization) or bool(x_host_secret)
+    user_id = _resolve_cookie_user_id(db, request, settings, require_csrf=not has_header_auth)
+    ctx = host_service.authorize_host(
+        db, meeting_code, authorization, x_host_secret, settings, user_id=user_id
+    )
     updated_list = host_service.lower_all_hands(db, ctx.meeting)
     normalized_code = normalize_meeting_code(meeting_code)
     for item in updated_list:

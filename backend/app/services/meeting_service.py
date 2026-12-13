@@ -281,7 +281,8 @@ def create_instant_meeting(
     db: Session,
     payload: CreateInstantMeetingRequest,
     settings: Settings,
-    workspace_hash: str,
+    workspace_hash: str | None,
+    owner_user_id: str | None = None,
 ) -> tuple[MeetingSummary, str]:
     """Create an immediately active instant meeting and return (summary, plaintext host_secret)."""
     now = utc_now()
@@ -300,7 +301,8 @@ def create_instant_meeting(
             status="active",
             host_display_name=payload.host_display_name,
             host_secret_hash=secret_hash,
-            owner_workspace_hash=workspace_hash,
+            owner_workspace_hash=None if owner_user_id else workspace_hash,
+            owner_user_id=owner_user_id,
             scheduled_start_at=None,
             duration_minutes=60,
             started_at=now,
@@ -317,7 +319,8 @@ def schedule_meeting(
     db: Session,
     payload: ScheduleMeetingRequest,
     settings: Settings,
-    workspace_hash: str,
+    workspace_hash: str | None,
+    owner_user_id: str | None = None,
 ) -> tuple[MeetingSummary, str]:
     """Create a scheduled meeting in UTC and return (summary, plaintext host_secret)."""
     now = utc_now()
@@ -341,7 +344,8 @@ def schedule_meeting(
             status="scheduled",
             host_display_name=payload.host_display_name,
             host_secret_hash=secret_hash,
-            owner_workspace_hash=workspace_hash,
+            owner_workspace_hash=None if owner_user_id else workspace_hash,
+            owner_user_id=owner_user_id,
             scheduled_start_at=start_utc,
             duration_minutes=payload.duration_minutes,
             waiting_room_enabled=payload.waiting_room_enabled,
@@ -365,12 +369,18 @@ def list_meetings(
     filter_type: str,
     limit: int,
     settings: Settings,
-    workspace_hash: str,
+    workspace_hash: str | None,
+    owner_user_id: str | None = None,
 ) -> tuple[list[MeetingSummary], list[MeetingSummary]]:
-    """Evaluate pending lifecycle transitions and return workspace-scoped upcoming and recent meetings."""
+    """Evaluate pending lifecycle transitions and return scoped upcoming and recent meetings."""
+    owner_filter = (
+        Meeting.owner_user_id == owner_user_id
+        if owner_user_id
+        else Meeting.owner_workspace_hash == workspace_hash
+    )
     non_terminal = db.scalars(
         select(Meeting).where(
-            Meeting.owner_workspace_hash == workspace_hash,
+            owner_filter,
             Meeting.status.in_(["scheduled", "active"]),
         )
     ).all()
@@ -389,7 +399,7 @@ def list_meetings(
         upcoming_rows = db.scalars(
             select(Meeting)
             .where(
-                Meeting.owner_workspace_hash == workspace_hash,
+                owner_filter,
                 Meeting.status == "scheduled",
             )
             .order_by(Meeting.scheduled_start_at.asc())
@@ -401,7 +411,7 @@ def list_meetings(
         recent_rows = db.scalars(
             select(Meeting)
             .where(
-                Meeting.owner_workspace_hash == workspace_hash,
+                owner_filter,
                 Meeting.status.in_(["active", "ended", "expired", "cancelled"]),
             )
             .order_by(Meeting.updated_at.desc())
@@ -429,6 +439,7 @@ def lookup_meeting(
     identifier: str,
     host_secret: str | None,
     settings: Settings,
+    user_id: str | None = None,
 ) -> MeetingLookupResponse:
     """Validate a meeting by code or invite_token prior to joining."""
     meeting = _find_meeting_by_identifier(db, identifier)
@@ -440,7 +451,10 @@ def lookup_meeting(
 
     _raise_if_terminal(meeting)
 
-    is_host = verify_secret(host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper)
+    is_account_owner = bool(user_id and meeting.owner_user_id and meeting.owner_user_id == user_id)
+    is_host = is_account_owner or verify_secret(
+        host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper
+    )
     can_join = meeting.status == "active" or (meeting.status == "scheduled" and is_host)
     blocked_reason = None if can_join else "MEETING_NOT_STARTED"
 
@@ -628,6 +642,7 @@ def join_meeting(
     host_secret: str | None,
     settings: Settings,
     workspace_key: str | None = None,
+    user_id: str | None = None,
 ) -> JoinMeetingResponse:
     """Join an active meeting (or start a scheduled meeting if verified host).
 
@@ -654,8 +669,10 @@ def join_meeting(
 
     pepper = settings.host_auth_pepper
     host_secret_valid = verify_secret(host_secret, meeting.host_secret_hash, pepper=pepper)
+    is_account_owner = bool(user_id and meeting.owner_user_id and meeting.owner_user_id == user_id)
+    is_host_authorized = host_secret_valid or is_account_owner
 
-    if meeting.status == "scheduled" and not host_secret_valid:
+    if meeting.status == "scheduled" and not is_host_authorized:
         raise ApiError(409, "MEETING_NOT_STARTED", "Waiting for the host to start this meeting.")
 
     device_hash = require_device_key_hash(workspace_key, settings)
@@ -664,7 +681,7 @@ def join_meeting(
     if existing and existing.status == "removed":
         raise ApiError(403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host.")
 
-    if not host_secret_valid:
+    if not is_host_authorized:
         removed_on_device = db.scalar(
             select(Participant.id)
             .where(
@@ -678,6 +695,20 @@ def join_meeting(
             raise ApiError(
                 403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host."
             )
+        if user_id:
+            removed_user = db.scalar(
+                select(Participant.id)
+                .where(
+                    Participant.meeting_id == meeting.id,
+                    Participant.user_id == user_id,
+                    Participant.status == "removed",
+                )
+                .limit(1)
+            )
+            if removed_user:
+                raise ApiError(
+                    403, "PARTICIPANT_REMOVED", "You have been removed from this meeting by the host."
+                )
 
     attempt_id = payload.join_attempt_id
     secret = settings.session_token_secret
@@ -720,16 +751,17 @@ def join_meeting(
                     rejoin_token_hash=hash_secret(rejoin_token, pepper),
                     participant_token_hash=hash_secret(participant_token, pepper),
                     display_name=payload.display_name,
-                    is_host=existing.is_host or host_secret_valid,
+                    is_host=existing.is_host or is_host_authorized,
+                    user_id=existing.user_id or user_id,
                     status="joined",
                     is_muted=(
                         True
-                        if (not meeting.allow_unmute and not (existing.is_host or host_secret_valid))
+                        if (not meeting.allow_unmute and not (existing.is_host or is_host_authorized))
                         else payload.initial_muted
                     ),
                     is_video_on=(
                         False
-                        if (not meeting.allow_video and not (existing.is_host or host_secret_valid))
+                        if (not meeting.allow_video and not (existing.is_host or is_host_authorized))
                         else payload.initial_video_on
                     ),
                     left_at=None,
@@ -760,16 +792,16 @@ def join_meeting(
             "initial_join_secret is required to create a new participant session.",
         )
 
-    if meeting.is_locked and not host_secret_valid:
+    if meeting.is_locked and not is_host_authorized:
         raise ApiError(
             403,
             "MEETING_LOCKED",
             "This meeting has been locked by the host.",
         )
 
-    initial_status = "waiting" if (meeting.waiting_room_enabled and not host_secret_valid) else "joined"
-    effective_muted = True if (not meeting.allow_unmute and not host_secret_valid) else payload.initial_muted
-    effective_video = False if (not meeting.allow_video and not host_secret_valid) else payload.initial_video_on
+    initial_status = "waiting" if (meeting.waiting_room_enabled and not is_host_authorized) else "joined"
+    effective_muted = True if (not meeting.allow_unmute and not is_host_authorized) else payload.initial_muted
+    effective_video = False if (not meeting.allow_video and not is_host_authorized) else payload.initial_video_on
 
     participant_id = str(uuid.uuid4())
     rejoin_token, participant_token = derive_join_credentials(
@@ -778,6 +810,7 @@ def join_meeting(
     participant = Participant(
         id=participant_id,
         meeting_id=meeting.id,
+        user_id=user_id,
         display_name=payload.display_name,
         client_session_id=payload.client_session_id,
         participant_token_hash=hash_secret(participant_token, pepper),
@@ -789,7 +822,7 @@ def join_meeting(
         session_issued_at=now,
         disconnected_at=now,
         device_key_hash=device_hash,
-        is_host=host_secret_valid,
+        is_host=is_host_authorized,
         status=initial_status,
         is_muted=effective_muted,
         is_video_on=effective_video,
@@ -820,14 +853,18 @@ def cancel_scheduled_meeting(
     meeting_code: str,
     host_secret: str | None,
     settings: Settings,
+    user_id: str | None = None,
 ) -> CancelMeetingResponse:
-    """Cancel a scheduled meeting after verifying host_secret."""
+    """Cancel a scheduled meeting after verifying host_secret or account ownership."""
     normalized_code = normalize_meeting_code(meeting_code)
     meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
     if not meeting:
         raise ApiError(404, "MEETING_NOT_FOUND", "No meeting exists with the provided ID.")
 
-    if not verify_secret(host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper):
+    is_account_owner = bool(user_id and meeting.owner_user_id and meeting.owner_user_id == user_id)
+    if not is_account_owner and not verify_secret(
+        host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper
+    ):
         raise ApiError(403, "FORBIDDEN_HOST_ACTION", "Valid host credentials are required to cancel this meeting.")
 
     if evaluate_meeting_lifecycle(db, meeting):
@@ -853,11 +890,12 @@ def delete_terminal_meeting(
     host_secret: str | None,
     workspace_key: str | None,
     settings: Settings,
+    user_id: str | None = None,
 ) -> dict[str, str]:
     """Permanently delete an ended, expired, or cancelled meeting from history.
 
-    Authorized when either X-Host-Secret matches meeting.host_secret_hash OR
-    X-Workspace-Key matches meeting.owner_workspace_hash.
+    Authorized when X-Host-Secret matches meeting.host_secret_hash, X-Workspace-Key matches
+    meeting.owner_workspace_hash, OR the authenticated user owns meeting.owner_user_id.
     """
     normalized_code = normalize_meeting_code(meeting_code)
     meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
@@ -871,8 +909,9 @@ def delete_terminal_meeting(
     if meeting.owner_workspace_hash and workspace_key:
         ws_hash = hash_secret(workspace_key.strip(), pepper=settings.host_auth_pepper)
         has_workspace_auth = ws_hash == meeting.owner_workspace_hash
+    has_account_auth = bool(user_id and meeting.owner_user_id and meeting.owner_user_id == user_id)
 
-    if not has_host_auth and not has_workspace_auth:
+    if not has_host_auth and not has_workspace_auth and not has_account_auth:
         raise ApiError(
             403,
             "FORBIDDEN_HOST_ACTION",
@@ -897,3 +936,42 @@ def delete_terminal_meeting(
     db.delete(meeting)
     db.commit()
     return {"status": "deleted"}
+
+
+def claim_workspace_meetings(
+    db: Session,
+    user_id: str,
+    workspace_key: str | None,
+    settings: Settings,
+) -> int:
+    """Atomically transfer guest workspace-owned meetings into an authenticated account.
+
+    - Requires a valid X-Workspace-Key.
+    - Transfers only meetings currently owned by that workspace (owner_user_id IS NULL).
+    - Never transfers meetings already owned by another account.
+    - Rotates host_secret_hash to a fresh unexposed random secret hash so old guest
+      host_secrets no longer grant host privileges after transfer.
+    - Preserves active participants; REST/WS host checks continue to honor the account
+      owner and already-joined host participants.
+    - Safe and idempotent on repeated calls (returns 0 once claimed).
+    """
+    ws_hash = require_workspace_hash(workspace_key, settings)
+    now = utc_now()
+    meetings_to_claim = db.scalars(
+        select(Meeting).where(
+            Meeting.owner_workspace_hash == ws_hash,
+            Meeting.owner_user_id.is_(None),
+        )
+    ).all()
+    if not meetings_to_claim:
+        return 0
+
+    for meeting in meetings_to_claim:
+        rotated_secret = secrets.token_urlsafe(32)
+        meeting.owner_user_id = user_id
+        meeting.owner_workspace_hash = None
+        meeting.host_secret_hash = hash_secret(rotated_secret, pepper=settings.host_auth_pepper)
+        meeting.updated_at = now
+
+    db.commit()
+    return len(meetings_to_claim)
