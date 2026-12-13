@@ -1,6 +1,16 @@
 /** Typed REST client for FastAPI backend endpoints. */
 
 import type {
+  AuthResponse,
+  ChangePasswordRequest,
+  ClaimWorkspaceResponse,
+  LoginRequest,
+  SignupRequest,
+  StatusResponse,
+  UpdateProfileRequest,
+  UserResponse,
+} from "@/types/auth";
+import type {
   ApiErrorDetail,
   CancelMeetingResponse,
   CreateInstantMeetingRequest,
@@ -24,7 +34,22 @@ import {
   WorkspaceStorageError,
 } from "@/lib/storage";
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+// Always use relative same-origin /api/v1/* paths; next.config.ts rewrites them to the backend
+// so host-only HttpOnly session cookies stay scoped to the frontend origin.
+const API_BASE = "";
+
+// Kept strictly in memory (never localStorage/sessionStorage) to limit XSS exposure.
+let inMemoryCsrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null): void {
+  inMemoryCsrfToken = token;
+}
+
+export function getCsrfToken(): string | null {
+  return inMemoryCsrfToken;
+}
+
+const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
 
 export class ApiClientError extends Error {
   status: number;
@@ -39,14 +64,22 @@ export class ApiClientError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+
+  if (MUTATING_METHODS.has(method) && inMemoryCsrfToken && !headers["X-CSRF-Token"]) {
+    headers["X-CSRF-Token"] = inMemoryCsrfToken;
+  }
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: {
-        "Content-Type": "application/json",
-        ...(init?.headers ?? {}),
-      },
+      credentials: "include",
+      headers,
       cache: "no-store",
     });
   } catch {
@@ -85,12 +118,23 @@ function requireWorkspaceKey(): string {
   }
 }
 
+function optionalWorkspaceHeader(): Record<string, string> {
+  if (inMemoryCsrfToken) {
+    try {
+      return { "X-Workspace-Key": getOrCreateWorkspaceKey() };
+    } catch {
+      return {};
+    }
+  }
+  return { "X-Workspace-Key": requireWorkspaceKey() };
+}
+
 export async function createInstantMeeting(
   payload: CreateInstantMeetingRequest
 ): Promise<CreateMeetingResponse> {
   return request<CreateMeetingResponse>("/api/v1/meetings", {
     method: "POST",
-    headers: { "X-Workspace-Key": requireWorkspaceKey() },
+    headers: optionalWorkspaceHeader(),
     body: JSON.stringify(payload),
   });
 }
@@ -100,7 +144,7 @@ export async function scheduleMeeting(
 ): Promise<CreateMeetingResponse> {
   return request<CreateMeetingResponse>("/api/v1/meetings/schedule", {
     method: "POST",
-    headers: { "X-Workspace-Key": requireWorkspaceKey() },
+    headers: optionalWorkspaceHeader(),
     body: JSON.stringify(payload),
   });
 }
@@ -110,7 +154,7 @@ export async function listMeetings(
   limit = 20
 ): Promise<MeetingListResponse> {
   return request<MeetingListResponse>(`/api/v1/meetings?filter=${filter}&limit=${limit}`, {
-    headers: { "X-Workspace-Key": requireWorkspaceKey() },
+    headers: optionalWorkspaceHeader(),
   });
 }
 
@@ -290,4 +334,64 @@ export async function lowerAllHands(
       headers: { Authorization: `Bearer ${participantToken}` },
     }
   );
+}
+
+// ---------- Account Authentication (Hybrid Mode) ----------
+
+export async function signup(payload: SignupRequest): Promise<AuthResponse> {
+  const res = await request<AuthResponse>("/api/v1/auth/signup", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function login(payload: LoginRequest): Promise<AuthResponse> {
+  const res = await request<AuthResponse>("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function logout(): Promise<StatusResponse> {
+  const res = await request<StatusResponse>("/api/v1/auth/logout", {
+    method: "POST",
+  });
+  setCsrfToken(null);
+  return res;
+}
+
+export async function getMe(): Promise<AuthResponse> {
+  const res = await request<AuthResponse>("/api/v1/auth/me", {
+    method: "GET",
+  });
+  setCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function updateProfile(payload: UpdateProfileRequest): Promise<UserResponse> {
+  return request<UserResponse>("/api/v1/auth/me", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function changePassword(payload: ChangePasswordRequest): Promise<AuthResponse> {
+  const res = await request<AuthResponse>("/api/v1/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  setCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function claimWorkspace(confirm: boolean): Promise<ClaimWorkspaceResponse> {
+  return request<ClaimWorkspaceResponse>("/api/v1/auth/claim-workspace", {
+    method: "POST",
+    headers: { "X-Workspace-Key": requireWorkspaceKey() },
+    body: JSON.stringify({ confirm }),
+  });
 }

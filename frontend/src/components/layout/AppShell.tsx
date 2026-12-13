@@ -16,17 +16,20 @@ import {
   Disc3,
   FileText,
   LogIn,
+  LogOut,
   MoreHorizontal,
   PenLine,
   Search,
   Settings,
+  User as UserIcon,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { getInitials } from "@/lib/formatters";
 import { getStoredDisplayName, setStoredDisplayName } from "@/lib/storage";
+import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { AppSettingsModal } from "@/components/dashboard/AppSettingsModal";
+import { AppSettingsModal, type SettingsTab } from "@/components/dashboard/AppSettingsModal";
 import { QuickHubModal, type QuickHubTab } from "@/components/dashboard/QuickHubModal";
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -94,9 +97,11 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { user, isAuthenticated, signOut } = useAuth();
   const [displayName, setDisplayName] = useState("Guest");
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("general");
   const [moreOpen, setMoreOpen] = useState(false);
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
@@ -114,10 +119,10 @@ export function AppShell({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const stored = getStoredDisplayName();
+    const stored = user?.name || getStoredDisplayName();
     setDisplayName(stored);
     setDraftName(stored);
-  }, []);
+  }, [user?.name]);
 
   useEffect(() => {
     if (!pathname) return;
@@ -474,10 +479,7 @@ export function AppShell({
             </button>
 
             {popoverOpen && (
-              <form
-                onSubmit={handleSaveName}
-                className="absolute right-0 top-[40px] z-50 w-[264px] rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-[0_12px_32px_rgba(0,0,0,0.14)]"
-              >
+              <div className="absolute right-0 top-[40px] z-50 w-[268px] rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-[0_12px_32px_rgba(0,0,0,0.14)]">
                 <div className="mb-3 flex items-center gap-2.5 border-b border-[#EEF0F3] pb-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[#6E7680] text-[13px] font-semibold text-white">
                     {getInitials(displayName)}
@@ -486,46 +488,112 @@ export function AppShell({
                     <p className="truncate text-[13px] font-semibold text-[#131619]">
                       {displayName}
                     </p>
-                    <p className="text-[11px] text-[#23B559]">Available</p>
+                    {isAuthenticated && user ? (
+                      <p className="truncate text-[11px] text-[#6E7680]">{user.email}</p>
+                    ) : (
+                      <p className="text-[11px] text-[#23B559]">Guest Mode</p>
+                    )}
                   </div>
                 </div>
-                <label className="mb-1.5 block text-[12px] font-medium text-[#68687B]">
-                  Display Name
-                </label>
-                <Input
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  maxLength={60}
-                  placeholder="Enter display name"
-                  autoFocus
-                />
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPopoverOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[12px] font-medium text-[#4B5563] hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
-                  >
-                    <Settings className="h-3.5 w-3.5" />
-                    Settings
-                  </button>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setPopoverOpen(false)}
+
+                {isAuthenticated && user ? (
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        setSettingsInitialTab("account");
+                        setSettingsOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] font-medium text-[#131619] hover:bg-[#F2F4F7] cursor-pointer"
                     >
-                      Cancel
-                    </Button>
-                    <Button size="sm" type="submit">
-                      <Check className="h-3.5 w-3.5" />
-                      Save
-                    </Button>
+                      <UserIcon className="h-3.5 w-3.5 text-[#0B5CFF]" />
+                      Profile &amp; Security
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPopoverOpen(false);
+                        setSettingsInitialTab("general");
+                        setSettingsOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] font-medium text-[#4B5563] hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                      Settings
+                    </button>
+                    <div className="border-t border-[#EEF0F3] pt-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setPopoverOpen(false);
+                          await signOut();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] font-medium text-[#E02828] hover:bg-[#FEF2F2] cursor-pointer"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        Sign Out
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </form>
+                ) : (
+                  <form onSubmit={handleSaveName}>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[#68687B]">
+                      Display Name
+                    </label>
+                    <Input
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      maxLength={60}
+                      placeholder="Enter display name"
+                      autoFocus
+                    />
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPopoverOpen(false);
+                          setSettingsInitialTab("general");
+                          setSettingsOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[12px] font-medium text-[#4B5563] hover:bg-[#F2F4F7] hover:text-[#131619] cursor-pointer"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        Settings
+                      </button>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setPopoverOpen(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button size="sm" type="submit">
+                          <Check className="h-3.5 w-3.5" />
+                          Save
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EEF0F3] pt-3">
+                      <Link
+                        href="/login"
+                        onClick={() => setPopoverOpen(false)}
+                        className="flex-1 rounded-[7px] bg-[#0E72ED] px-2.5 py-1.5 text-center text-[12px] font-medium text-white hover:bg-[#0B5CFF]"
+                      >
+                        Sign In
+                      </Link>
+                      <Link
+                        href="/signup"
+                        onClick={() => setPopoverOpen(false)}
+                        className="flex-1 rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-center text-[12px] font-medium text-[#131619] hover:bg-[#F2F4F7]"
+                      >
+                        Sign Up
+                      </Link>
+                    </div>
+                  </form>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -748,6 +816,7 @@ export function AppShell({
       <AppSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        initialTab={settingsInitialTab}
         onDisplayNameChange={(name) => {
           setDisplayName(name);
           setDraftName(name);

@@ -46,8 +46,9 @@ def authorize_host(
     authorization: str | None,
     host_secret: str | None,
     settings: Settings,
+    user_id: str | None = None,
 ) -> HostAuthContext:
-    """Verify host authority via Bearer participant_token (with DB is_host=True) or X-Host-Secret."""
+    """Verify host authority via account ownership, X-Host-Secret, or Bearer participant_token."""
     normalized_code = normalize_meeting_code(meeting_code)
     meeting = db.scalar(select(Meeting).where(Meeting.meeting_code == normalized_code))
     if not meeting:
@@ -70,11 +71,15 @@ def authorize_host(
             f"Room host controls require an active meeting (current status: '{meeting.status}').",
         )
 
-    # 1. Try X-Host-Secret
+    # 1. Try authenticated account ownership
+    if user_id and meeting.owner_user_id and meeting.owner_user_id == user_id:
+        return HostAuthContext(meeting=meeting, host_display_name=meeting.host_display_name)
+
+    # 2. Try X-Host-Secret
     if verify_secret(host_secret, meeting.host_secret_hash, pepper=settings.host_auth_pepper):
         return HostAuthContext(meeting=meeting, host_display_name=meeting.host_display_name)
 
-    # 2. Try Bearer participant_token verified against DB state
+    # 3. Try Bearer participant_token verified against DB state
     bearer_token = _extract_bearer_token(authorization)
     if bearer_token:
         token_hash = hash_secret(bearer_token, pepper=settings.host_auth_pepper)

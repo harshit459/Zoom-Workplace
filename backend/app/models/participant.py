@@ -19,6 +19,9 @@ class Participant(Base):
     meeting_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False
     )
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     display_name: Mapped[str] = mapped_column(String(60), nullable=False)
     client_session_id: Mapped[str] = mapped_column(String(64), nullable=False)
     participant_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -58,4 +61,5 @@ class Participant(Base):
         UniqueConstraint("meeting_id", "client_session_id", name="uq_participants_meeting_client"),
         Index("ix_participants_meeting_status", "meeting_id", "status"),
         Index("ix_participants_meeting_device", "meeting_id", "device_key_hash"),
+        Index("ix_participants_user_id", "user_id"),
     )

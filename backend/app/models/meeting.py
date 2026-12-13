@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -29,6 +29,9 @@ class Meeting(Base):
     host_display_name: Mapped[str] = mapped_column(String(60), nullable=False)
     host_secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     owner_workspace_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    owner_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     scheduled_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -93,4 +96,5 @@ class Meeting(Base):
         ),
         Index("ix_meetings_status_scheduled_start", "status", "scheduled_start_at"),
         Index("ix_meetings_owner_workspace", "owner_workspace_hash"),
+        Index("ix_meetings_owner_user", "owner_user_id"),
     )
