@@ -25,6 +25,8 @@ interface AuthContextValue {
   user: UserPublic | null;
   isAuthenticated: boolean;
   loading: boolean;
+  authVersion: number;
+  notifyMeetingsChanged: () => void;
   refreshUser: () => Promise<UserPublic | null>;
   signIn: (email: string, password: string) => Promise<UserPublic>;
   signUp: (name: string, email: string, password: string) => Promise<UserPublic>;
@@ -38,6 +40,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserPublic | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authVersion, setAuthVersion] = useState(0);
+
+  const notifyMeetingsChanged = useCallback(() => {
+    setAuthVersion((v) => v + 1);
+  }, []);
 
   const refreshUser = useCallback(async (): Promise<UserPublic | null> => {
     try {
@@ -66,6 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const res = await apiLogin({ email, password });
     setUser(res.user);
     setStoredDisplayName(res.user.name);
+    setAuthVersion((v) => v + 1);
     return res.user;
   }, []);
 
@@ -74,6 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiSignup({ name, email, password });
       setUser(res.user);
       setStoredDisplayName(res.user.name);
+      setAuthVersion((v) => v + 1);
       return res.user;
     },
     []
@@ -85,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setCsrfToken(null);
       setUser(null);
+      setAuthVersion((v) => v + 1);
     }
   }, []);
 
@@ -111,6 +121,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       isAuthenticated: Boolean(user),
       loading,
+      authVersion,
+      notifyMeetingsChanged,
       refreshUser,
       signIn,
       signUp,
@@ -118,7 +130,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updateName,
       changeAccountPassword,
     }),
-    [user, loading, refreshUser, signIn, signUp, signOut, updateName, changeAccountPassword]
+    [
+      user,
+      loading,
+      authVersion,
+      notifyMeetingsChanged,
+      refreshUser,
+      signIn,
+      signUp,
+      signOut,
+      updateName,
+      changeAccountPassword,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -128,6 +151,8 @@ const GUEST_FALLBACK_AUTH: AuthContextValue = {
   user: null,
   isAuthenticated: false,
   loading: false,
+  authVersion: 0,
+  notifyMeetingsChanged: () => {},
   refreshUser: async () => null,
   signIn: async () => {
     throw new Error("AuthProvider is required to sign in.");

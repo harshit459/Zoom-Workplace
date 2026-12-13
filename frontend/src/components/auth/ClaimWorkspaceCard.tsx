@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { Check, FolderInput } from "lucide-react";
 import { ApiClientError, claimWorkspace } from "@/lib/api";
+import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/Button";
 
 export function ClaimWorkspaceCard() {
+  const { notifyMeetingsChanged } = useAuth();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resultMessage, setResultMessage] = useState<string | null>(null);
@@ -24,6 +26,7 @@ export function ClaimWorkspaceCard() {
         setResultMessage(
           `Imported ${res.claimed_count} meeting${res.claimed_count === 1 ? "" : "s"} into your account.`
         );
+        notifyMeetingsChanged();
       }
       setConfirmed(false);
     } catch (err) {

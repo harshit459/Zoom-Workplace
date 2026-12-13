@@ -40,6 +40,7 @@ import {
   setHostSecret,
   setStoredDisplayName,
 } from "@/lib/storage";
+import { useAuth } from "@/contexts/AuthContext";
 import type { MeetingSummary } from "@/types/meeting";
 import { AppShell } from "@/components/layout/AppShell";
 import { ActionGrid } from "@/components/dashboard/ActionGrid";
@@ -140,9 +141,12 @@ export default function HomePage() {
     }
   }, []);
 
+  const { user, loading: authLoading, authVersion } = useAuth();
+
   useEffect(() => {
-    fetchMeetings();
-  }, [fetchMeetings]);
+    if (authLoading) return;
+    void fetchMeetings();
+  }, [fetchMeetings, authLoading, user?.id, authVersion]);
 
   useEffect(() => {
     if (!datePickerOpen && !moreMenuOpen) return;

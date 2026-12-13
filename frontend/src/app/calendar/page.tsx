@@ -24,6 +24,7 @@ import {
 } from "@/lib/api";
 import { formatLocalDateTime, formatMeetingCode, formatTimeRange } from "@/lib/formatters";
 import { getHostSecret, hasHostSecret } from "@/lib/storage";
+import { useAuth } from "@/contexts/AuthContext";
 import type { MeetingSummary } from "@/types/meeting";
 import { AppShell } from "@/components/layout/AppShell";
 import { ScheduleModal } from "@/components/dashboard/ScheduleModal";
@@ -103,12 +104,18 @@ export default function CalendarPage() {
   const [activeMeeting, setActiveMeeting] = useState<MeetingSummary | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const { user, loading: authLoading, authVersion } = useAuth();
+
   const fetchMeetings = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const data = await listMeetings("all", 50);
-      setMeetings([...data.upcoming, ...data.recent]);
+      const merged = [...data.upcoming, ...data.recent];
+      setMeetings(merged);
+      setActiveMeeting((prev) =>
+        prev && merged.some((m) => m.id === prev.id) ? prev : null
+      );
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Unable to load calendar.");
     } finally {
@@ -121,8 +128,12 @@ export default function CalendarPage() {
     if (params.get("schedule") === "1") {
       setScheduleOpen(true);
     }
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
     void fetchMeetings();
-  }, [fetchMeetings]);
+  }, [fetchMeetings, authLoading, user?.id, authVersion]);
 
   const visibleMeetings = useMemo(
     () => (showInstant ? meetings : meetings.filter((m) => m.meeting_type === "scheduled")),

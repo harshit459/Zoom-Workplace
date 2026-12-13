@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { formatLocalDateTime, formatMeetingCode } from "@/lib/formatters";
 import { getHostSecret } from "@/lib/storage";
+import { useAuth } from "@/contexts/AuthContext";
 import type { MeetingSummary } from "@/types/meeting";
 import { AppShell } from "@/components/layout/AppShell";
 import { MeetingDetail } from "@/components/dashboard/MeetingDetail";
@@ -27,6 +28,8 @@ export default function MeetingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const { user, loading: authLoading, authVersion } = useAuth();
+
   const fetchAll = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -35,7 +38,9 @@ export default function MeetingsPage() {
       setUpcoming(data.upcoming);
       setRecent(data.recent);
       setSelectedId((prev) => {
-        if (prev) return prev;
+        if (prev && [...data.upcoming, ...data.recent].some((m) => m.id === prev)) {
+          return prev;
+        }
         return data.upcoming[0]?.id ?? data.recent[0]?.id ?? null;
       });
     } catch (err) {
@@ -50,8 +55,12 @@ export default function MeetingsPage() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("q");
     if (q) setSearchQuery(q);
-    fetchAll();
-  }, [fetchAll]);
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+    void fetchAll();
+  }, [fetchAll, authLoading, user?.id, authVersion]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filterByQuery = (list: MeetingSummary[]) => {
