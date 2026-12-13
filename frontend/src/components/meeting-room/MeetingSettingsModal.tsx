@@ -2,10 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Mic, Sparkles, Video, Volume2, X } from "lucide-react";
-import {
-  VIRTUAL_BACKGROUND_PRESETS,
-  type VideoEffectConfig,
-} from "@/lib/videoEffects";
+import { type VideoEffectConfig } from "@/lib/videoEffects";
 
 export type SettingsTab = "audio" | "video" | "background";
 
@@ -42,13 +39,6 @@ const PRESET_BACKGROUNDS: Array<{
 }> = [
   { id: "none", label: "None", effect: { mode: "none" }, previewClass: "bg-[#22252A]" },
   { id: "blur", label: "Blur", effect: { mode: "blur" }, previewClass: "bg-[#374151]" },
-  ...VIRTUAL_BACKGROUND_PRESETS.map((preset) => ({
-    id: preset.id,
-    label: preset.label,
-    effect: { mode: "virtual" as const, presetId: preset.id },
-    style: { backgroundColor: preset.color },
-    previewClass: "",
-  })),
 ];
 
 function SettingSwitch({

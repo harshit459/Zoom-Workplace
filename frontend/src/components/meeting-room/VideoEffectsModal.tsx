@@ -1,10 +1,8 @@
 "use client";
 
-import { useRef } from "react";
-import { Ban, Sparkles, Upload, X } from "lucide-react";
+import { Ban, Sparkles, X } from "lucide-react";
 import {
   isVideoEffectsSupported,
-  VIRTUAL_BACKGROUND_PRESETS,
   type VideoEffectConfig,
 } from "@/lib/videoEffects";
 
@@ -23,18 +21,9 @@ export function VideoEffectsModal({
   onSelectEffect,
   onClose,
 }: VideoEffectsModalProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
   if (!open) return null;
 
   const supported = isVideoEffectsSupported();
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    void onSelectEffect({ mode: "virtual", customImageUrl: url });
-  };
 
   return (
     <div
@@ -74,7 +63,7 @@ export function VideoEffectsModal({
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5">
           {/* None */}
           <button
             type="button"
@@ -103,58 +92,6 @@ export function VideoEffectsModal({
             <Sparkles className="h-5 w-5" />
             <span>Blur</span>
           </button>
-
-          {/* Upload Custom */}
-          <button
-            type="button"
-            disabled={!supported}
-            onClick={() => fileInputRef.current?.click()}
-            className={`flex h-[76px] flex-col items-center justify-center gap-1.5 rounded-[10px] border text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-              currentEffect.mode === "virtual" && currentEffect.customImageUrl
-                ? "border-[#0E72ED] bg-[#0E72ED]/15 text-white"
-                : "border-[#2D3138] bg-[#22252A] text-[#D1D5DB] hover:bg-[#2D3138]"
-            }`}
-          >
-            <Upload className="h-5 w-5" />
-            <span>Upload Image</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFileUpload}
-            className="hidden"
-          />
-        </div>
-
-        <div className="mt-4">
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#A0A6B1]">
-            Virtual Backgrounds
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            {VIRTUAL_BACKGROUND_PRESETS.map((preset) => {
-              const selected =
-                currentEffect.mode === "virtual" && currentEffect.presetId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={!supported}
-                  onClick={() =>
-                    void onSelectEffect({ mode: "virtual", presetId: preset.id })
-                  }
-                  className={`flex h-[68px] flex-col items-center justify-end rounded-[10px] border p-2 text-[11px] font-medium text-white transition-colors cursor-pointer disabled:opacity-45 ${
-                    selected ? "border-[#0E72ED] ring-2 ring-[#0E72ED]/40" : "border-[#2D3138]"
-                  }`}
-                  style={{ backgroundColor: preset.color }}
-                >
-                  <span className="truncate rounded bg-black/45 px-1.5 py-0.5">
-                    {preset.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         <p className="mt-4 text-[11px] leading-relaxed text-[#A0A6B1]">

@@ -22,13 +22,13 @@ export interface FloatingReaction {
   lane?: number;
 }
 
-// Horizontal lanes strictly within the left 20-30% vertical strip of the stage
+// Horizontal lanes kept inside the left vertical strip without clipping on mobile viewports
 const LANE_LEFT_CLASSES = [
-  "left-[8%]",
-  "left-[24%]",
-  "left-[40%]",
-  "left-[56%]",
-  "left-[72%]",
+  "left-[8px] sm:left-[6%]",
+  "left-[20px] sm:left-[20%]",
+  "left-[32px] sm:left-[34%]",
+  "left-[44px] sm:left-[48%]",
+  "left-[56px] sm:left-[62%]",
 ];
 
 export function ReactionsOverlay({ reactions }: { reactions: FloatingReaction[] }) {
@@ -37,7 +37,7 @@ export function ReactionsOverlay({ reactions }: { reactions: FloatingReaction[] 
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none absolute inset-y-0 left-0 z-30 w-[26%] min-w-[140px] max-w-[320px] overflow-hidden"
+      className="pointer-events-none absolute inset-y-0 left-0 z-30 w-[40%] min-w-[160px] max-w-[320px] overflow-visible sm:w-[26%] sm:overflow-hidden"
     >
       {reactions.map((r, idx) => {
         const laneIndex = (r.lane ?? idx) % LANE_LEFT_CLASSES.length;
