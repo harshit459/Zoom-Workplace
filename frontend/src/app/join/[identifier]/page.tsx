@@ -371,7 +371,7 @@ export default function PreJoinPage({
                 autoPlay
                 playsInline
                 muted
-                className="h-full w-full -scale-x-100 object-cover"
+                className="h-full w-full -scale-x-100 object-contain sm:object-cover bg-[#131619]"
               />
             ) : (
               <div className="flex flex-col items-center gap-3 px-6 text-center">

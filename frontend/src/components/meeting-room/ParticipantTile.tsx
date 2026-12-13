@@ -110,7 +110,7 @@ export function ParticipantTile({
           autoPlay
           playsInline
           muted={isSelf}
-          className={`h-full w-full ${fit === "contain" ? "object-contain bg-[#131619]" : "object-cover"} ${isSelf && mirrorSelf ? "-scale-x-100" : ""}`}
+          className={`h-full w-full ${fit === "contain" ? "object-contain bg-[#131619]" : "object-contain sm:object-cover bg-[#131619]"} ${isSelf && mirrorSelf ? "-scale-x-100" : ""}`}
         />
       ) : (
         <div className="flex flex-col items-center justify-center gap-2">
